@@ -1,0 +1,19 @@
+{
+  "name": "方界 · MC Studio",
+  "short_name": "方界MC",
+  "description": "Minecraft 建筑投影、红石机关与指令区创作工具箱（本地优先）",
+  "start_url": "/#/home",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d1015",
+  "theme_color": "#0d1015",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2334d399'/%3E%3Cstop offset='1' stop-color='%230ea5e9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='128' height='128' rx='26' fill='url(%23g)'/%3E%3Ctext x='64' y='84' font-size='64' font-weight='800' text-anchor='middle' fill='%23052e20' font-family='sans-serif'%3E界%3C/text%3E%3C/svg%3E",
+      "sizes": "128x128",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

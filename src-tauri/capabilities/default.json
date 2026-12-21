@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "方界 · MC Studio 主窗口默认权限：仅开放核心默认权限，禁用页面缩放已在窗口配置中关闭",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

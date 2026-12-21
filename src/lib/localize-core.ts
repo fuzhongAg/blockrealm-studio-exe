@@ -1,0 +1,192 @@
+// 基于现有 MCModAutoChinese 的核心能力移植：
+// 识别 jar/zip 中的 en_us、en_gb 语言文件，保护占位符与格式符后调用翻译线路，
+// 生成 zh_cn / zh_tw 语言文件并打包为资源包 zip。
+
+import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+
+export interface LangEntry {
+  key: string;
+  source: string;
+  target: string;
+  engine: string;
+  failed?: boolean;
+  cached?: boolean;
+}
+
+export interface LocalizeLine {
+  key: string;
+  source: string;
+}
+
+export interface LocalizeOutput {
+  fileName: string;
+  targetFile: string;
+  entries: LangEntry[];
+  targetLang: 'zh-CN' | 'zh-TW';
+}
+
+const LANG_JSON_RE = /^assets\/([^/]+)\/lang\/en_(?:us|gb)\.json$/i;
+const LANG_LEGACY_RE = /^assets\/([^/]+)\/lang\/en_(?:us|gb)\.lang$/i;
+
+export function detectLangFiles(files: Record<string, Uint8Array>): {
+  path: string;
+  modId: string;
+  format: 'json' | 'lang';
+  raw: string;
+}[] {
+  const out: { path: string; modId: string; format: 'json' | 'lang'; raw: string }[] = [];
+  for (const [path, bytes] of Object.entries(files)) {
+    const normalized = path.replace(/\\/g, '/');
+    const jsonMatch = LANG_JSON_RE.exec(normalized);
+    const legacyMatch = LANG_LEGACY_RE.exec(normalized);
+    if (!jsonMatch && !legacyMatch) continue;
+    const decoded = decodeText(bytes);
+    out.push({
+      path: normalized,
+      modId: (jsonMatch || legacyMatch)![1],
+      format: jsonMatch ? 'json' : 'lang',
+      raw: decoded,
+    });
+  }
+  return out;
+}
+
+function decodeText(input: Uint8Array): string {
+  if (input.length >= 3 && input[0] === 0xef && input[1] === 0xbb && input[2] === 0xbf) {
+    return strFromU8(input.subarray(3));
+  }
+  if (input.length >= 2 && input[0] === 0xff && input[1] === 0xfe) {
+    try {
+      return new TextDecoder('utf-16le').decode(input);
+    } catch {
+      // 回退 utf-8
+    }
+  }
+  return strFromU8(input);
+}
+
+export function parseLanguageFile(format: 'json' | 'lang', raw: string): LocalizeLine[] {
+  if (format === 'json') {
+    let data: unknown;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
+    const out: LocalizeLine[] = [];
+    const walk = (node: unknown, prefix: string[]) => {
+      if (typeof node === 'string') {
+        out.push({ key: prefix.join('.'), source: node });
+      } else if (node && typeof node === 'object' && !Array.isArray(node)) {
+        for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+          walk(v, [...prefix, k]);
+        }
+      }
+    };
+    walk(data, []);
+    return out;
+  }
+  const out: LocalizeLine[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) continue;
+    const idx = trimmed.indexOf('=');
+    const key = trimmed.slice(0, idx).trim();
+    const value = trimmed.slice(idx + 1).trim();
+    if (key) out.push({ key, source: value });
+  }
+  return out;
+}
+
+// Minecraft 格式化占位符与颜色代码必须原样保留
+const PLACEHOLDER_RE = /\{[^}]*\}|%[sdif]|\$[a-z_]+&#x|§[0-9a-fk-or]|&#[0-9a-fA-F]{6}/g;
+
+export function protectPlaceholders(text: string): { masked: string; token: (i: number) => string; restore: (translated: string) => string | undefined } {
+  const tokens: string[] = [];
+  const masked = text.replace(PLACEHOLDER_RE, (m) => {
+    const token = `@@${tokens.length}@@`;
+    tokens.push(m);
+    return token;
+  });
+  const restore = (translated: string): string | undefined => {
+    let out = translated;
+    for (let i = 0; i < tokens.length; i++) {
+      const token = `@@${i}@@`;
+      const pos = out.indexOf(token);
+      if (pos < 0) return undefined;
+      out = out.slice(0, pos) + tokens[i] + out.slice(pos + token.length);
+    }
+    if (out.includes('@@')) return undefined;
+    return out;
+  };
+  return { masked, token: (i) => tokens[i], restore };
+}
+
+export function isTranslatable(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (/^[\s\d.,:;!?'"()[\]{}%+\-_/\\|]+$/.test(trimmed)) return false;
+  if (/https?:\/\//i.test(trimmed)) return false;
+  if (/^[a-z0-9_.-]+$/.test(trimmed) && !/[aeiou]{2,}/i.test(trimmed)) return false;
+  return /[a-zA-Z]{2,}/.test(trimmed);
+}
+
+export function targetFileName(sourcePath: string, targetLang: 'zh-CN' | 'zh-TW', format: 'json' | 'lang'): string {
+  const tw = targetLang === 'zh-TW';
+  const name = format === 'json' ? (tw ? 'zh_tw.json' : 'zh_cn.json') : (tw ? 'zh_TW.lang' : 'zh_CN.lang');
+  const slash = sourcePath.lastIndexOf('/');
+  return slash >= 0 ? `${sourcePath.slice(0, slash)}/${name}` : name;
+}
+
+export function dumpLanguage(format: 'json' | 'lang', lines: LocalizeLine[]): string {
+  if (format === 'json') {
+    const obj: Record<string, string> = {};
+    for (const line of lines) obj[line.key] = line.source;
+    return `${JSON.stringify(obj, null, 2)}\n`;
+  }
+  const out = ['# Generated by 方界 MC Studio', ''];
+  for (const line of lines) out.push(`${line.key}=${line.source}`);
+  return `${out.join('\n')}\n`;
+}
+
+export function packMcMeta(packFormat = 15, description = '资源包'): string {
+  return JSON.stringify({ pack: { pack_format: packFormat, description } }, null, 2);
+}
+
+export function buildResourcePack(
+  files: { targetPath: string; content: string }[],
+  options: { packFormat?: number; description?: string; packName?: string },
+): Uint8Array {
+  const archive: Record<string, Uint8Array> = {};
+  archive['pack.mcmeta'] = strToU8(packMcMeta(options.packFormat ?? 15, options.description ?? '方界汉化资源包'));
+  for (const file of files) {
+    archive[file.targetPath] = strToU8(file.content);
+  }
+  return zipSync(archive, { level: 6 });
+}
+
+export function packTemplatePlaceholders(entries: LocalizeLine[]): string[] {
+  const tokens: string[] = [];
+  for (const line of entries) {
+    const matches = line.source.match(PLACEHOLDER_RE);
+    if (matches) tokens.push(...matches);
+  }
+  return tokens;
+}
+
+export function readArchive(input: Uint8Array): Record<string, Uint8Array> {
+  const ref = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  return unzipSync(ref);
+}
+
+export function archiveSizeLimit(files: Record<string, Uint8Array>, maxBytes = 128 * 1024 * 1024, maxEntries = 20000): boolean {
+  let total = 0;
+  const entries = Object.entries(files);
+  if (entries.length > maxEntries) return false;
+  for (const [, bytes] of entries) {
+    total += bytes.byteLength;
+    if (total > maxBytes) return false;
+  }
+  return true;
+}

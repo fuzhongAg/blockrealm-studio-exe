@@ -1,0 +1,26 @@
+# 构建产物
+node_modules/
+dist/
+.env
+*.local
+.DS_Store
+coverage/
+
+# Tauri（Rust）构建产物：只提交源码与配置，不提交编译缓存
+src-tauri/target/
+src-tauri/gen/
+
+# Capacitor / Android 构建中间产物
+# 注意：android/ 原生工程目录需要提交到 Git（CI 只执行 cap sync，不执行 cap add）；
+# 这里只忽略其中的 Gradle 构建输出与本地环境文件。
+android/.gradle/
+android/build/
+android/app/build/
+android/captures/
+android/local.properties
+android/.idea/
+*.iml
+*.apk
+*.aab
+*.keystore
+*.jks
