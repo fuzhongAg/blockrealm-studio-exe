@@ -19,7 +19,7 @@
 
 | Secret 名称 | 必填 | 说明 |
 | --- | --- | --- |
-| `RELEASE_TOKEN` | 是 | GitHub Personal Access Token（fine-grained 或 classic 均可），需对 `fuzhongAg/blockrealm-studio-exe` 与 `fuzhongAg/blockrealm-studio-apk` 两个仓库拥有 **Contents: Read and write** 权限（classic PAT 对应 `repo` 范围）。用于跨仓库创建 Release 与上传产物，不使用默认 `GITHUB_TOKEN`。 |
+| `RELEASE_TOKEN` | 跨库时必填 | GitHub Personal Access Token（fine-grained 或 classic 均可），需对目标 Release 仓库拥有 **Contents: Read and write** 权限（classic PAT 对应 `repo` 范围）。用于跨仓库创建 Release 与上传产物。未配置时工作流回退到 `github.token`（仅能发布到运行工作流的本仓库，即当前 exe 库/ apk 库同库发布场景可用）。 |
 
 说明：
 - 目标仓库若不存在需先建好；PAT 过期后更新该 Secret 即可。

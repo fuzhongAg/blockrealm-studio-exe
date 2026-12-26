@@ -5,7 +5,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  # 发布到 Release 需要写权限（优先用 RELEASE_TOKEN，未配置时回退到同库的 github.token）
+  contents: write
 
 env:
   RELEASE_REPO: fuzhongAg/blockrealm-studio-apk
@@ -89,7 +90,7 @@ jobs:
 
       - name: 推送到 apk 库 Release
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
           if ! gh release view "$TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
