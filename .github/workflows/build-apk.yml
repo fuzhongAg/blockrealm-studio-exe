@@ -83,8 +83,9 @@ jobs:
       - name: 重命名产物带版本号
         run: |
           mkdir -p out
+          VERSION="${{ steps.ver.outputs.version }}"
           for f in android/app/build/outputs/apk/debug/*.apk; do
-            cp "$f" "out/方界-MC-Studio-${{ steps.ver.outputs.version }}-$(basename "$f")"
+            cp "$f" "out/blockrealm-studio-${VERSION}-debug.apk"
           done
           ls -l out
 
