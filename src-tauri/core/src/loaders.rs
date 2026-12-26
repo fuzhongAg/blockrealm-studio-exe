@@ -385,7 +385,15 @@ pub fn parse_optifine_page(html: &str, origin: &str) -> Vec<OverlayEntry> {
         let start = search_from + pos + 6;
         let Some(end_rel) = html[start..].find('"') else { break };
         let end = start + end_rel;
-        let href = &html[start..end];
+        let href_raw = &html[start..end];
+        // 有些页面把整个跳转 href 百分号编码一次：先解一次用于识别 f= 与内层 url=，
+        // 解码后内层 URL 的 &x= 原样保留，不再二次解码。
+        let href_decoded = if href_raw.contains('%') {
+            percent_decode_once(href_raw)
+        } else {
+            href_raw.to_string()
+        };
+        let href = href_decoded.as_str();
         let href_start_abs = start;
         search_from = end + 1;
         if !href.contains("f=OptiFine_") && !href.contains("f=preview_OptiFine_") {
@@ -430,9 +438,18 @@ pub fn parse_optifine_page(html: &str, origin: &str) -> Vec<OverlayEntry> {
         }
         seen.push((overlay_id.clone(), resolved_url.clone()));
         // adfoc 跳转链接：href 形如 ...?id=...&url=http://optifine.net/adloadx?f=...&x=...
-        // 取内层 url= 之后到结尾的原文（仍整串来自 href，不自行拼接）。
-        let download_url = if let Some(idx) = href.find("url=http") {
-            href[idx + 4..].to_string()
+        // 取内层 url= 之后到结尾的原文（仍整串来自 href，不自行拼接）；若内层做过一次
+        // 百分号编码（url=http%3A%2F%2F...%26x%3D...）只解一次，保留 &x= 完整不截断。
+        let download_url = if let Some(idx) = href.find("url=") {
+            let rest = &href[idx + 4..];
+            let lower = rest.to_ascii_lowercase();
+            if lower.starts_with("http") {
+                rest.to_string()
+            } else if lower.starts_with("http%3a") {
+                percent_decode_once(rest)
+            } else {
+                resolved_url
+            }
         } else {
             resolved_url
         };
@@ -1084,6 +1101,27 @@ struct OverlayMeta {
     /// 形如 "mods/OptiFine_1.20.1_HD_U_I6.jar"；vanilla standalone 叠加层为 None。
     #[serde(default)]
     mods_jar: Option<String>,
+}
+
+/// 百分号解码一次（不二次解码；非法序列原样保留）。
+fn percent_decode_once(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
 }
 
 fn overlay_meta_path(root: &Path, overlay_version_id: &str) -> PathBuf {
@@ -2417,6 +2455,34 @@ mod tests {
         assert_eq!(vj["libraries"], json!([]));
         assert!(!vj_text.to_ascii_lowercase().contains("tweak"), "不应声明 OptiFine tweaker");
         assert!(!vj_text.to_ascii_lowercase().contains("fml"), "不应追加 -Dfml 参数");
+    }
+
+    #[test]
+    fn optifine_parsed_url_keeps_full_x_credential() {
+        // 内层 URL 百分号编码一次：解码后 &x= 完整，不能被 & 截断或二次编码
+        let html_encoded = r#"<a href="http://adfoc.us/serve/?id=123&url=http%3A%2F%2Foptifine.net%2Fadloadx%3Ff%3DOptiFine_1.21.4_HD_U_J3.jar%26x%3D8d83ab">Download</a>"#;
+        let e1 = parse_optifine_page(html_encoded, "http://optifine.net");
+        assert_eq!(e1.len(), 1);
+        assert_eq!(
+            e1[0].download_url,
+            "http://optifine.net/adloadx?f=OptiFine_1.21.4_HD_U_J3.jar&x=8d83ab"
+        );
+        let x = e1[0]
+            .download_url
+            .split_once("x=")
+            .map(|(_, v)| v)
+            .unwrap_or("");
+        assert_eq!(x, "8d83ab", "x 凭据必须非空且完整：{}", e1[0].download_url);
+
+        // 原文未编码形式同样整串保留
+        let html_raw = r#"<a href="http://adfoc.us/serve/?id=1&url=http://optifine.net/adloadx?f=OptiFine_1.21.4_HD_U_J3.jar&x=8d83ab">Download</a>"#;
+        let e2 = parse_optifine_page(html_raw, "http://optifine.net");
+        assert_eq!(e2.len(), 1);
+        assert_eq!(
+            e2[0].download_url,
+            "http://optifine.net/adloadx?f=OptiFine_1.21.4_HD_U_J3.jar&x=8d83ab"
+        );
+        assert!(e2[0].download_url.ends_with("&x=8d83ab"));
     }
 
     #[test]

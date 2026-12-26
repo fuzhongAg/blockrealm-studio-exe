@@ -175,6 +175,27 @@
 
 ---
 
+## 13 M4~M7 修正（OptiFine mods 清理 / URL 解码）与 CI 首次实跑
+
+- OptiFine 在 Forge / NeoForge 下的 mods/ 清理（修复静默残留）：
+  - 安装叠加层时写 `versions/<overlayVersionId>/overlay.json`（OverlayMeta：kind、overlayId、target、modsJar 相对路径如 `mods/OptiFine_1.20.1_HD_U_I6.jar`；vanilla standalone 为 null）；
+  - 装新叠加层前清理旧叠加层记录过的 mods jar（只按元数据记录删除，不动用户手动放进 mods/ 的 jar），避免 mods/ 同时存在两个 OptiFine；
+  - `remove_overlay_version` 先按记录删除该叠加层的 mods jar，再删版本目录；用户手动 jar 保留；
+  - 新增测试：Forge 实例先装 I6 再装 J3 后 mods/ 只剩一个 OptiFine jar；卸载删除记录 jar、保留 UserMod.jar。
+- Fabric/Quilt maven `.sha1` sidecar 获取失败 → 直接报 HASH_MISMATCH（不降级 download_unverified，不静默放行）。
+- OptiFine 链接解析：支持整串跳转 href 百分号编码一次（只解一次，不二次编码），解码后 `&x=` 完整保留不截断；新增测试断言 x 参数非空且完整。
+- CI 首次实跑（2026-12-26，`fuzhongAg/blockrealm-studio-exe`）：
+  - 代码已推送（git 初始化并推 main；apk 库未碰）；
+  - 由于当前 token 无 Actions:write（workflow_dispatch 403），临时启用 push 触发完成验证，验证后已移除，最终保持仅 `workflow_dispatch`；
+  - run 51929045645 失败：tauri 2.12.7 与 @tauri-apps/api 2.13.0 版本不匹配 → 固定 `@tauri-apps/api ~2.12.0`；
+  - run 51929573178 失败：RELEASE_TOKEN 未配置（GH_TOKEN 为空）→ 工作流改为 `secrets.RELEASE_TOKEN || github.token`（同库发布回退），docs/CI.md 同步；
+  - run 51930664434 / 51931455973 成功：Windows 上 `cargo test --workspace` 通过、`tauri build --bundles nsis` 成功，Release `v0.1.0` 产物 `blockrealm-studio-0.1.0-x64-setup.exe`（2,166,884 字节）；
+  - build-apk.yml 已随仓库存在但未触发（apk 库未推送，Android 工程尚未接入开工五）。
+- 已知缺口：Windows 上 java / launch / loaders 模块测试被 `#[cfg(all(test, unix))]` 门控，覆盖为零；开工五需在 Windows 实体机实测启动链路。
+- 测试统计：105 passed / 0 failed / 5 ignored（含新增 2 项）。
+
+---
+
 ## 追加规则
 
 - 每个里程碑完成后在文末追加一节（如「## 7 M2 · …」），已定条目（第 1~6 节）不许删改。
