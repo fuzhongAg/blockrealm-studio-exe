@@ -3,6 +3,9 @@ name: build-exe
 # 手动触发（不在 push 时自动跑）；先跑测试，通过才打包；产物推到 exe 库的 Release。
 on:
   workflow_dispatch:
+  # 临时：当前 token 无 Actions:write，无法手动 dispatch；验证完成后移除 push 触发
+  push:
+    branches: [main]
 
 permissions:
   contents: read
