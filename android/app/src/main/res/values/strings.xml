@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">方界 MC Studio</string>
+    <string name="title_activity_main">方界 MC Studio</string>
+    <string name="package_name">com.blockrealm.studio</string>
+    <string name="custom_url_scheme">com.blockrealm.studio</string>
+</resources>

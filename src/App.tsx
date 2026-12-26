@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
-  Home as HomeIcon, Sparkles, UserRound, Languages, Boxes, Grid3x3, Clock3, Settings, Layers,
+  Home as HomeIcon, Sparkles, UserRound, Languages, Boxes, Grid3x3, Clock3, Settings, Layers, Gamepad2,
 } from 'lucide-react';
 import { AppProvider, useApp } from './components/AppContext';
 import { Home } from './pages/Home';
+import { Launcher } from './pages/Launcher';
 import { Localize } from './pages/Localize';
 import { ModWorkshop } from './pages/ModWorkshop';
 import { Projection } from './pages/Projection';
@@ -14,7 +15,7 @@ import { Mine } from './pages/Mine';
 import { GateModal } from './components/Gate';
 import type { FriendlyError } from './components/AppContext';
 
-const VALID_VIEWS = ['home', 'localize', 'mod', 'projection', 'commands', 'templates', 'apps', 'settings'] as const;
+const VALID_VIEWS = ['home', 'launcher', 'localize', 'mod', 'projection', 'commands', 'templates', 'apps', 'settings'] as const;
 type View = (typeof VALID_VIEWS)[number];
 
 function viewFromHash(): View {
@@ -41,6 +42,7 @@ function AppBody() {
   };
   const sidebarItems: { key: string; label: string; icon: typeof HomeIcon; active: boolean; go: () => void }[] = [
     { key: 'home', label: '首页', icon: HomeIcon, active: view === 'home', go: () => navigate('home') },
+    { key: 'launcher', label: '游戏实例', icon: Gamepad2, active: view === 'launcher', go: () => navigate('launcher') },
     { key: 'localize', label: '汉化工坊', icon: Languages, active: view === 'localize', go: () => navigate('localize') },
     { key: 'mod', label: '模组工坊', icon: Boxes, active: view === 'mod', go: () => navigate('mod') },
     { key: 'templates', label: '投影导入', icon: Layers, active: view === 'templates', go: () => navigate('templates') },
@@ -50,6 +52,7 @@ function AppBody() {
 
   const pageTitle =
     view === 'home' ? '首页' :
+    view === 'launcher' ? '游戏实例' :
     view === 'localize' ? 'MC 汉化工坊' :
     view === 'mod' ? 'MC 模组工坊' :
     view === 'projection' ? 'AI 创作中心 · 投影工坊' :
@@ -108,6 +111,7 @@ function AppBody() {
             <Home onOpen={(v) => navigate(v)} />
           </>
         )}
+        {view === 'launcher' && <Launcher />}
         {view === 'localize' && (
           <>
             <div className="page-head">
@@ -183,6 +187,7 @@ function AppBody() {
 
       <nav className="mobile-tabbar">
         <button className={view === 'home' ? 'active' : ''} onClick={() => navigate('home')}><HomeIcon size={19} /> 首页</button>
+        <button className={view === 'launcher' ? 'active' : ''} onClick={() => navigate('launcher')}><Gamepad2 size={19} /> 实例</button>
         <button className={view === 'localize' ? 'active' : ''} onClick={() => navigate('localize')}><Languages size={19} /> 汉化</button>
         <button className={view === 'mod' ? 'active' : ''} onClick={() => navigate('mod')}><Boxes size={19} /> 模组</button>
         <button className={view === 'projection' || view === 'commands' ? 'active' : ''} onClick={() => navigate('projection')}><Sparkles size={19} /> AI 创作</button>

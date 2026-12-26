@@ -1,7 +1,15 @@
-import { ArrowRight, Languages, Boxes, Sparkles } from 'lucide-react';
+import { ArrowRight, Languages, Boxes, Sparkles, Gamepad2 } from 'lucide-react';
 import { useApp } from '../components/AppContext';
 
 const FEATURES = [
+  {
+    key: 'launcher',
+    icon: Gamepad2,
+    tone: 'green',
+    title: '游戏实例',
+    desc: '创建实例、安装游戏版本、管理 Java 运行时并启动游戏。',
+    tags: ['版本安装', 'Java 运行时', '一键启动'],
+  },
   {
     key: 'localize',
     icon: Languages,

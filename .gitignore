@@ -24,3 +24,8 @@ android/.idea/
 *.aab
 *.keystore
 *.jks
+
+# 用户上传的参考资料
+.uploads/
+*.log
+tmp/

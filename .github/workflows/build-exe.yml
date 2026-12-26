@@ -1,0 +1,79 @@
+name: build-exe
+
+# 手动触发（不在 push 时自动跑）；先跑测试，通过才打包；产物推到 exe 库的 Release。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_REPO: fuzhongAg/blockrealm-studio-exe
+
+jobs:
+  test-and-build:
+    name: 测试并构建 Windows 安装包
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 构建前端产物
+        run: npm run build
+
+      - name: 配置 Rust 环境（stable + MSVC）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: 缓存 Rust 构建产物
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: 跑全部测试（不通过就不打包）
+        run: cargo test --workspace
+        working-directory: src-tauri
+
+      - name: 读取版本号（tauri.conf.json）
+        id: ver
+        shell: bash
+        run: |
+          # tauri.conf.json 的 version 可能是 "../package.json" 引用，需解析到实际版本号
+          VERSION=$(node -e "const fs=require('fs'),p=require('path');let v=require('./src-tauri/tauri.conf.json').version;if(v.endsWith('.json'))v=JSON.parse(fs.readFileSync(p.resolve('src-tauri',v),'utf8')).version;process.stdout.write(v)")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: 执行 tauri build
+        run: npx tauri build --bundles nsis
+
+      - name: 重命名产物带版本号
+        shell: bash
+        run: |
+          mkdir -p out
+          for f in src-tauri/target/release/bundle/nsis/*.exe; do
+            base=$(basename "$f")
+            cp "$f" "out/方界-MC-Studio-${{ steps.ver.outputs.version }}-${base}"
+          done
+          ls -l out
+
+      - name: 推送到 exe 库 Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          if ! gh release view "$TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$RELEASE_REPO" --title "$TAG" --notes "自动构建：方界 · MC Studio ${{ steps.ver.outputs.version }}"
+          fi
+          gh release upload "$TAG" out/* --repo "$RELEASE_REPO" --clobber

@@ -279,6 +279,31 @@ code, pre, .mono { font-family: var(--mono); }
 .app-shell[data-compact="true"] .feature-card { padding: 16px; }
 
 .provider-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; background: var(--bg-elev); }
+
+/* 启动器：实例列表 / 版本弹窗 / 进度 / 错误 */
+.instance-card.is-current { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent); }
+.instance-name { font-size: 15px; font-weight: 700; }
+.version-list { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; max-height: 46vh; overflow-y: auto; }
+.version-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 120px 110px; gap: 8px; align-items: center;
+  width: 100%; text-align: left; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--border);
+  background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer;
+}
+.version-row:last-child { border-bottom: 0; }
+.version-row:hover { background: var(--bg-card-2); }
+.version-row.selected { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.version-row-head { background: var(--bg-card-2); color: var(--text-faint); font-size: 11.5px; cursor: default; }
+.version-row-head:hover { background: var(--bg-card-2); }
+.version-id { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.error-card { border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 8%, var(--bg-card)); border-radius: 12px; padding: 14px; }
+.error-code { font-family: var(--mono); font-size: 12px; color: var(--danger); }
+.error-message { margin-top: 8px; font-size: 13px; font-weight: 550; }
+.error-detail { margin-top: 10px; border-top: 1px dashed color-mix(in srgb, var(--danger) 35%, transparent); padding-top: 9px; }
+.error-detail-title { font-size: 11.5px; color: var(--text-faint); margin-bottom: 5px; }
+.error-source-list { margin: 0; padding-left: 18px; font-size: 12px; color: var(--text-dim); font-family: var(--mono); display: flex; flex-direction: column; gap: 3px; }
+.launcher-progress { margin-bottom: 16px; }
+.launcher-progress-bar { height: 10px; margin-top: 16px; }
+.launcher-progress-meta { margin-top: 10px; font-size: 12.5px; gap: 14px; }
 .mobile-tabbar { display: none; }
 .mobile-topbar { display: none; }
 
