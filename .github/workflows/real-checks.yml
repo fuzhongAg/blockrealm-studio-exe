@@ -4,6 +4,8 @@ name: real-checks
 # 目的：外部源响应字段一变，这三条能第一时间发现解析器被破坏。
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
