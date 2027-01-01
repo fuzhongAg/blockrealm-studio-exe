@@ -686,6 +686,53 @@ impl LoaderService {
         }))
     }
 
+    /// 同步安装加载器（供整合包任务体复用同一套加载器安装逻辑，不另起栈、不再 spawn 子任务）。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn install_into(
+        &self,
+        instances: &Arc<InstanceManager>,
+        record: &crate::instance::InstanceRecord,
+        instance_id: &str,
+        mc: &str,
+        loader: &str,
+        loader_version: &str,
+        ctl: &TaskCtl,
+    ) -> Result<Value, ApiError> {
+        let mc = mc.trim().to_string();
+        if mc.is_empty() {
+            return Err(ApiError::new(ErrorCode::InvalidArgument, "versionId 不能为空"));
+        }
+        if !matches!(loader, "fabric" | "quilt" | "forge" | "neoforge") {
+            return Err(ApiError::new(
+                ErrorCode::LoaderUnsupported,
+                format!("加载器 {loader} 的安装暂不支持（仅 fabric | quilt | forge | neoforge）"),
+            ));
+        }
+        if loader == "forge" && compare_versions(&mc, FORGE_MIN_MC) == Some(std::cmp::Ordering::Less) {
+            return Err(ApiError::new(
+                ErrorCode::LoaderUnsupported,
+                format!("Forge {mc} 安装不在本代范围（仅支持 {FORGE_MIN_MC} 及以上）"),
+            ));
+        }
+        if loader == "neoforge"
+            && compare_versions(&mc, NEOFORGE_MIN_MC) == Some(std::cmp::Ordering::Less)
+        {
+            return Err(ApiError::new(
+                ErrorCode::LoaderUnsupported,
+                format!("NeoForge 从 {NEOFORGE_MIN_MC} 起才存在，{mc} 无 NeoForge 构建"),
+            ));
+        }
+        self.run_loader_install(
+            instances,
+            record,
+            instance_id,
+            &mc,
+            loader,
+            loader_version.trim(),
+            ctl,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_loader_install(
         &self,
@@ -797,7 +844,10 @@ impl LoaderService {
             loader_version.to_string()
         };
         let profile_url = format!("{meta}/versions/loader/{mc}/{lv}/profile/json");
-        let bytes = self.engine.fetch_bytes(&profile_url, ctl).map_err(|e| {
+        let bytes = crate::downloader::retry_transient(ctl, 2, || {
+            self.engine.fetch_bytes(&profile_url, ctl)
+        })
+        .map_err(|e| {
             ApiError::new(
                 ErrorCode::LoaderUnsupported,
                 format!("{loader} {lv} 不支持游戏版本 {mc}（meta 未返回 profile）：{}", e.message),
@@ -859,7 +909,10 @@ impl LoaderService {
 
     fn resolve_loader_latest(&self, meta: &str, mc: &str, ctl: &TaskCtl) -> Result<String, ApiError> {
         let url = format!("{meta}/versions/loader/{mc}");
-        let bytes = self.engine.fetch_bytes(&url, ctl).map_err(|e| {
+        let bytes = crate::downloader::retry_transient(ctl, 2, || {
+            self.engine.fetch_bytes(&url, ctl)
+        })
+        .map_err(|e| {
             ApiError::new(
                 ErrorCode::LoaderUnsupported,
                 format!("游戏版本 {mc} 没有可用的加载器构建：{}", e.message),
@@ -934,9 +987,9 @@ impl LoaderService {
         })?;
 
         // 下载 installer jar（A 档：校验 maven 提供的 .sha1）。
-        let sha1_text = self
-            .engine
-            .fetch_bytes(&sha1_url, ctl)
+        let sha1_text = crate::downloader::retry_transient(ctl, 2, || {
+            self.engine.fetch_bytes(&sha1_url, ctl)
+        })
             .map_err(|e| {
                 ApiError::new(
                     ErrorCode::DownloadFailed,
@@ -964,9 +1017,10 @@ impl LoaderService {
             alg: HashAlg::Sha1,
             hex: sha1,
         }];
-        let dl = self
-            .engine
-            .download_file(&installer_url, &installer_path, &hashes, None, ctl);
+        let dl = crate::downloader::retry_transient(ctl, 2, || {
+            self.engine
+                .download_file(&installer_url, &installer_path, &hashes, None, ctl)
+        });
         if let Err(e) = dl {
             let _ = fs::remove_dir_all(&tmp_dir);
             return Err(e);
@@ -1037,7 +1091,9 @@ impl LoaderService {
 
     fn resolve_forge_latest(&self, mc: &str, loader: &str, ctl: &TaskCtl) -> Result<String, ApiError> {
         if loader == "forge" {
-            let bytes = self.engine.fetch_bytes(&self.forge_promotions, ctl)?;
+            let bytes = crate::downloader::retry_transient(ctl, 2, || {
+                self.engine.fetch_bytes(&self.forge_promotions, ctl)
+            })?;
             let val: Value = serde_json::from_slice(&bytes).map_err(|e| {
                 ApiError::new(ErrorCode::ProviderUnavailable, format!("Forge 版本清单解析失败：{e}"))
             })?;
@@ -1066,7 +1122,9 @@ impl LoaderService {
                 ));
             }
         };
-        let bytes = self.engine.fetch_bytes(&self.neoforge_versions, ctl)?;
+        let bytes = crate::downloader::retry_transient(ctl, 2, || {
+            self.engine.fetch_bytes(&self.neoforge_versions, ctl)
+        })?;
         let val: Value = serde_json::from_slice(&bytes).map_err(|e| {
             ApiError::new(ErrorCode::ProviderUnavailable, format!("NeoForge 版本清单解析失败：{e}"))
         })?;
@@ -1211,7 +1269,11 @@ fn fill_missing_hashes_from_maven(
             .and_then(|v| v.as_str())
             .unwrap_or("https://libraries.minecraft.net/");
         let url = format!("{}{}", base.trim_end_matches('/').to_string() + "/", path);
-        let sha_bytes = engine.fetch_bytes(&format!("{url}.sha1"), ctl).map_err(|e| {
+        let sha1_url = format!("{url}.sha1");
+        let sha_bytes = crate::downloader::retry_transient(ctl, 2, || {
+            engine.fetch_bytes(&sha1_url, ctl)
+        })
+        .map_err(|e| {
             ApiError::new(
                 ErrorCode::HashMismatch,
                 format!("源方未提供哈希且 maven .sha1 获取失败（{name}）：{}", e.message),
@@ -1511,8 +1573,14 @@ impl LoaderService {
 
         let jar_dest = tmp.join(&entry.file_name);
         // 4.6 规则 5 / 1.3.1 install_overlay (d)：源方不给哈希就不假装校验过，记录文件名与大小。
-        self.engine
-            .download_unverified(&entry.download_url, &jar_dest, entry.size_bytes.map(|s| s as u64), ctl)?;
+        crate::downloader::retry_transient(ctl, 2, || {
+            self.engine.download_unverified(
+                &entry.download_url,
+                &jar_dest,
+                entry.size_bytes.map(|s| s as u64),
+                ctl,
+            )
+        })?;
         let size = fs::metadata(&jar_dest).map(|m| m.len()).unwrap_or(0);
         self.logs.write(
             LogType::App,

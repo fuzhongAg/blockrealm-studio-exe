@@ -199,3 +199,118 @@
 ## 追加规则
 
 - 每个里程碑完成后在文末追加一节（如「## 7 M2 · …」），已定条目（第 1~6 节）不许删改。
+
+---
+
+## 14 开工三 · 模组商店与内容下载（M8~M12）
+
+### 14.1 开工三前的三件收尾
+
+- 新增 `.github/workflows/real-checks.yml`：`ubuntu-latest`、仅 `workflow_dispatch`、只编 `blockrealm-core`（不编 Tauri 壳），依次跑 `real_fabric_profile`、`real_optifine_page`、`real_forge_installer`，带 `--nocapture`；任一失败时把测试打印的原始响应片段留在日志并整体失败。尚未远端实跑（需 push 后手动触发）。
+- `build-apk.yml` 改名为 `build-apk.yml.disabled` 停用：Android 工程未建，待开工五启用。
+- 版本号规则：发版前手动改 `package.json` 的 `version`（`src-tauri/tauri.conf.json` 的 `version` 指向 `../package.json`，改一处即可），Release tag 跟 `v<version>`；写入 `docs/CI.md`。
+
+### 14.2 A 组真实样本（先抓样本再写解析器）
+
+- `src-tauri/core/tests/fixtures/modrinth_search_sodium.json`：真实 `/v2/search?query=sodium&limit=3`；`total_hits=390`，命中字段 `project_id/title/icon_url/downloads`（无 license/summary，与 1.3.4 搜索出参一致）；分页参数为 `offset`/`limit`，筛选走 `facets` JSON 数组（`[["project_type:mod"],["versions:1.21.4"],["categories:fabric"]]`）。
+- `src-tauri/core/tests/fixtures/modrinth_versions_krypton.json`：真实 `/v2/project/krypton/version` 完整 24 条；另抓 `modrinth_versions_sodium_1_21_4_fabric.json`（9 条）与 `modrinth_version_modmenu.json`（13.0.4 依赖真实样本）。真实 Modrinth 已出现 `26.4` 等未来游戏版本，不能假设最高 1.21.x。
+- `src-tauri/core/tests/fixtures/curseforge_no_key.json`：无 Key 请求 CurseForge API 实际返回 HTTP 403 `{"error":"Forbidden: API Key missing or invalid"}`；CurseForge 项目网页同样 403 Cloudflare。无法在无 Key 下抓取文件列表/重定向跳数——与 v11 4.3「CurseForge 免 Key」一致。
+- Modrinth 限流头：`x-ratelimit-limit: 300`（每分钟）、`x-ratelimit-remaining`、`x-ratelimit-reset`；429 时按 `Retry-After` 处理（≤2 秒重试一次，否则 `RATE_LIMITED`）。
+
+### 14.3 新增/落实接口
+
+- `fs/pick_file({ title, purpose, filters?, allowMultiple? })`（1.3.0）：原生文件选择器；八类 purpose 的默认扩展名与大小上限在核心层强制；`import_*` 不允许空 `filters`、通配符或越界扩展名；`share_file` 忽略 filters；单选出 `PickFileOut`，多选出 `PickFilesOut`，取消返回 `INVALID_ARGUMENT`。
+- `resource/search`、`resource/get_versions`、`resource/download`、`resource/list`、`resource/scan`、`resource/import_local`、`resource/remove`、`resource/register`（1.3.4）全部按契约出参；`resource/register` 前端直调返回 `UNAUTHORIZED_REQUEST`。
+- 非 1.3 契约的扩展命令（为落实 v11 4.3 的 CurseForge 免 Key 路径）：`curseforge_install_link({ url, instanceId, type })`、`open_external(url)`（仅 http/https，供浏览器搜索跳转）。二者在 §14.6 记录。
+- 新增错误码（1.3.13 表内）：`FILE_TOO_LARGE`、`RESOURCE_NOT_FOUND`、`RESOURCE_IN_USE`。
+- 下载引擎 `HashAlg` 增加 `Sha512`；Modrinth 同时给 sha1/sha512 时双哈希强制校验。
+
+### 14.4 M8~M12 行为约定
+
+- 搜索：`keyword` trim 后为空返回空列表不发请求；Unicode 空白折叠；>64 字符 `INVALID_ARGUMENT`；`type` 五值；`provider` 仅 `modrinth | hangar`，`hangar` 仅 `plugin`；`shader` 的 `loader` 是渲染器标签，不能传七值加载器枚举；`pageSize` 默认 20、上限 100；`nextCursor` 为 offset 字符串，无更多时为空串。
+- 版本选择：先过滤 `game_versions` 含实例基础 MC 版本、`loaders` 含实例加载器；再按「MC 版本精确匹配 > 加载器精确匹配 > release > date_published 最新」排序；`files` 优先 `primary=true`，无则取首个非空 URL。
+- 依赖：仅 `mod/plugin` 自动解析；`required` 自动补齐同加载器、同游戏版本，最多两层（A→B→C 自动；C→D 写入 `notAutoInstalled` 不自动装）；`planned` 集合按 projectId 防环/去重；`optional` 只写入结果 `optional`；`incompatible` 或依赖无兼容版本直接 `INVALID_ARGUMENT` 并在 message 点名项目与原因；已装按 projectId 视为满足（`satisfied`）；单依赖下载失败保留已下文件并把缺件写入 `missing`，不整批回滚。
+- 哈希：Modrinth 缺哈希拒绝 `HASH_MISMATCH`；不伪造校验。CurseForge 链接/forgecdn 直链无哈希按 B 档 `download_unverified` 并在 app 日志写明「无哈希可校验」（与 OptiFine 口径一致）。Hangar 目前无哈希可用 → `HASH_MISMATCH`（已知缺口）。
+- 落盘：实例根目录（shared 为游戏根、isolated 为实例目录）下 `mods/`、`resourcepacks/`、`shaderpacks/`、`saves/`、`plugins/`；远端文件名清洗（去路径分隔符/控制字符/冒号、截断 180 字节保留扩展名、空名兜底）；重名默认改名 `_1`（存档目录 `_1` 后缀），支持 `rename | overwrite | skip` 并回传 `conflicts`。
+- 结构校验：mod/plugin 校验 `PK` 魔数 + zip 可打开；shader 校验含 `shaders/`；resourcepack 校验根 `pack.mcmeta`；存档 zip 按「根 level.dat → 唯一一级子目录 → 任意深度唯一一个」探测，目录名取 NBT `Data.LevelName`，解压时剥掉 level.dat 所在前缀。
+- 压缩包安全：拒绝 `..`、绝对路径、盘符、NUL、符号链接；上限 20,000 条目 / 单文件 512MB / 解压总量 2GB，并在实际写入时再次计数；失败清理半成品目录。
+- 登记：`<config>/resources.json`；同一物理路径（canonical）共享同一 resourceId；shared 实例登记时把同根实例都写入 `instances`；`resource/list` 按实例类型过滤（client: mod/resourcepack/shader/save；server: plugin）按 installedAt 倒序；`resource/scan` 15 秒上限、返回 `registered/skipped(reason: unsupported|too_large|corrupted|duplicate)/partial`；`resource/remove` `deleteFile=false` 只取消登记，`deleteFile=true` 在 shared 且仍有其他实例引用时返回 `RESOURCE_IN_USE`。
+- CurseForge（v11 4.3）：不内置 Key、不调搜索接口；搜索由 `open_external` 跳转系统浏览器；链接解析仅接受 `curseforge.com/minecraft/{mc-mods|texture-packs|shaders|bukkit-plugins}/<slug>/files/<id>` 与 `forgecdn.net` 直链；直链解析失败（403/HTML）返回 `PROVIDER_UNAVAILABLE` 并提示改用浏览器下载 + 本地导入；整合包链接明确拒绝（本阶段未接 MRPACK）。**未实现**内嵌浏览器下载拦截与下载目录监听（见 §14.6）。
+- M12 精选：`src/data/curated.ts` 静态内置 6 条（Sodium/Lithium/Krypton/Iris/Mod Menu/Fabric API），只存 projectId + 中文元数据 + 许可证标注，不内嵌/不再分发 jar；点「查看并安装」走与搜索相同的详情 → 依赖确认 → `resource/download` 路径。许可证经 Modrinth 项目接口核对：Sodium 为 LicenseRef-Polyform-Shield-1.0.0（source-available，仅元数据/链接），其余 LGPL-3.0-only / MIT / Apache-2.0。
+- 界面：新增「资源商店」页（`src/pages/ResourceStore.tsx`），含目标实例选择、搜索筛选、详情版本列表、依赖确认弹窗、任务进度/结果（installed/missing/optional/notAutoInstalled/satisfied）、已安装列表（取消登记/删除文件）、本地导入、CurseForge 链接安装与浏览器搜索跳转、精选清单。
+- 代理：本阶段全部 HTTP 走 Rust 侧 ureq（API、CDN、CurseForge 解析均注入 `proxy_for_url` 的 HTTP(S)_PROXY/NO_PROXY），无子进程；`open_external` 只负责调起系统浏览器。
+
+### 14.5 验证结果（2026-12-26）
+
+- `cargo test --workspace`：118 passed / 0 failed / 8 ignored（ignored = 原 5 条 + `real_modrinth_search_sodium`、`real_sodium_download_1_21_4`、`real_modmenu_dependency_chain`）。
+- 真实网络 ignored 测试已手动跑通：
+  - `real_modrinth_search_sodium`：命中 5 项，含 Sodium；
+  - `real_sodium_download_1_21_4`：下载并校验 `sodium-fabric-0.6.13+mc1.21.4.jar`（1,306,799 字节）成功，登记 license 非空；
+  - `real_modmenu_dependency_chain`：装 Mod Menu 13.0.4 自动补齐 Placeholder API + Fabric API（0.119.4+1.21.4），共 3 项。
+- 前端：`tsc --noEmit` 通过、`npm run build` 通过、`npm test` 54 passed。
+- 测试环境说明：容器内直连 cdn.modrinth.com 约 12KB/s，Sodium 1.3MB 下载约 20 秒；真实下载测试等待上限已放宽，仍保持 ignored 不占常规测试时间。
+
+### 14.6 自己发现的新问题 / 与提示词冲突
+
+- **验收 2 的前提与真实数据不符**：真实 Modrinth 中 Sodium 1.21.4（0.6.13）的 `dependencies` 为空，不会自动装 Fabric API；Fabric API 自动补齐已用真实 Mod Menu 13.0.4（依赖 Placeholder API + Fabric API）验证。未为 Sodium 强加「Fabric 模组必装 Fabric API」的假依赖。
+- **验收 5 与 v11 4.3 冲突**：提示词要求「CurseForge 搜一个模组能出结果；key 缺失时给明确提示」，但 v11 4.3/4.6 明确 CurseForge 免 Key、不调搜索接口、搜索只跳转；当前按 v11 实现（链接安装 + 明确失败提示 + 本地导入兜底），未实现 CurseForge 搜索与 Key 配置。若需 API Key 搜索需另行确认偏离文档。
+- **Hangar 接口版本差异**：文档 4.4.2 写 Hangar v3，实测 `hangar.papermc.io/api/v3/projects` 返回 404，公开可用路径为 `/api/v1`；已按 `/api/v1` 实现搜索/版本列表，但 Hangar 版本响应没有可用的 sha1/sha512，按契约缺哈希拒绝下载（`HASH_MISMATCH`）。
+- **内嵌浏览器下载拦截 / 下载目录监听未实现**：v11 4.3 路径②的 Tauri webview 下载拦截与下载目录轮询本阶段未接，当前是「链接解析 + 系统浏览器 + 本地导入」；需后续补 WebView2 实体机验证。
+- **CurseForge 真实重定向跳数未知**：无 Key/Cloudflare 下抓不到文件列表与 CDN 重定向链；链接解析失败的明确提示已测（`parse_curseforge_url` 单测），真实直链解析未在沙箱验证。
+- 存档导入未做「世界版本与实例版本兼容」拒绝（只解析 LevelName；Minecraft 允许打开旧世界），如后续要求严格校验再补。
+- 精选清单的许可证仅记录元数据，未做自动许可证合规引擎；Sodium 的 Polyform Shield 不是 OSI 开源许可，但本项目只存 projectId/中文描述并调用 Modrinth 官方下载，不再分发 jar。
+- Windows 实体机上的商店/导入/启动仍未实测（沿用 §13 缺口）。
+- 测试统计：118 passed / 0 failed / 8 ignored。
+
+---
+
+## 15 开工四 · Modrinth .mrpack 整合包安装（M13~M16）
+
+### 15.1 新增接口（追加，不改第 1 节既有条目）
+
+- `modpack/inspect({ fileId })`（invoke: `modpack_inspect`）→ `{ fileName, name, versionId, summary?, formatVersion, game, minecraftVersion, loaderType, loaderVersion, unknownDependencies: string[], filesCount, installFilesCount, downloadBytes, overridesCount, clientOverridesCount, skippedFiles: [{ path, reason }] }`
+  - `fileId` 由 `fs/pick_file` 以 `purpose=import_mrpack`（默认扩展名 `.mrpack`，大小上限 4GB，沿用第 13 节既有八类 purpose）签发；兼容 `import_resource` 且文件名以 `.zip` 结尾的句柄（否则 `INVALID_ARGUMENT`）。
+  - 只读解析、不写盘。错误码只复用第 6 节既有码：`INVALID_ARGUMENT`（非 ZIP / 缺 `modrinth.index.json` / 字段非法 / 多加载器 / path 非法 / CurseForge 或普通 zip）、`HASH_MISMATCH`（files[] 缺 `sha1` 或 `sha512`、哈希格式非法）、`DISK_FULL`、`DIR_NOT_AUTHORIZED`。
+  - CurseForge 包（ZIP 根存在 `manifest.json` 且无 `modrinth.index.json`）→ `INVALID_ARGUMENT`，消息同时包含「CurseForge」「manifest.json」「modrinth.index.json」并给出可操作提示（本阶段不实现 CurseForge 整合包安装、不申请 API Key）；普通 zip（两者都无）→ `INVALID_ARGUMENT` 并说明缺 `modrinth.index.json`。
+- `modpack/install({ fileId, targetMode, instanceId?, dirId?, storageMode?, instanceName? })`（invoke: `modpack_install`）→ `{ taskId }`
+  - `targetMode=new`：必填 `dirId`、`storageMode`（`shared | isolated`）；`dirId` 的 purpose 必须与 `storageMode` 对应（shared → `game_root`、isolated → `instance_dir`）且为 readwrite，否则 `DIR_NOT_AUTHORIZED`；`instanceName` 缺省取 `index.name`，重名按 `base_2 … base_999` 递增后缀，不覆盖已有实例名。
+  - `targetMode=existing`：必填 `instanceId`；要求 `client` 实例、当前无运行中进程/安装任务（`INSTANCE_BUSY`）、实例已设 `versionId` 时必须等于整合包声明的 minecraft 版本、`loaderType` 为 `vanilla` 或与包声明一致，否则 `INVALID_ARGUMENT` 拒绝（不做跨版本 / 跨加载器合并）。
+  - 同步阶段完成解析与安全校验（恶意 path 在创建实例/写盘之前拒绝），随后异步长任务并接入第 3 节四类 task 事件。任务 result：
+    `{ instanceId, instanceName, versionId, minecraftVersion, loaderType, loaderVersion, filesCount, installedFilesCount, skippedFiles, failedFiles: [{ path, attempts: [{ url, host, code, message, detail? }] }], overridesCount, overridesApplied, clientOverridesCount, clientOverridesApplied, skippedExisting, overwrittenExisting, unknownDependencies, metadataFile }`
+
+### 15.2 M13~M16 行为约定
+
+- 格式基准（以真实 .mrpack 样本为准）：ZIP 根 `modrinth.index.json`，含 formatVersion/game/versionId/name/summary/files/dependencies；files[] 必须同时有 `hashes.sha1` 与 `hashes.sha512`、`downloads`（≥1 个 HTTPS URL，主机限官方白名单 cdn.modrinth.com / github.com / raw.githubusercontent.com / gitlab.com，跟随 ≥3 跳重定向）、`fileSize`；`env.client`/`env.server` ∈ required | optional | unsupported，缺失按两端 required。
+- 筛选：`env.client=unsupported` 或 `env.server=unsupported`（客户端专用）的文件不安装，记入 `skippedFiles`（含 path 与 reason），并在 inspect 预览与安装结果中回传。
+- ZIP 安全校验复用 archive.rs：拒 `..`、盘符、`/` 开头、NUL、符号链接；上限 20,000 条目 / 单文件 512MB / 解压总量 2GB。files[] 的 path 同样在解析阶段校验（禁 `..`、盘符、`/` 开头、NUL）。
+- `dependencies`：识别 `minecraft/forge/neoforge/fabric-loader/quilt-loader` 五个登记 key，未知 key 忽略并列入 `unknownDependencies`；声明多个加载器 → `INVALID_ARGUMENT`（消息列出冲突 key）。
+- 安装顺序：解析校验 → 新建/复用实例 → 按 dependencies 装 Minecraft 与加载器（复用 installer.rs / loaders.rs 既有链路）→ 逐条下载 files[]（复用 downloader.rs，sha1+sha512 双校验，目标已存在且哈希一致跳过）→ overrides 再 client-overrides 依次应用并剥前缀（客户端绝不应用 `server-overrides`）→ 写元数据 → 完成。
+- 冲突策略（现有实例 / 预置内容）：`options.txt` 与 `saves/` 下已存在且非本次写入的文件保留原内容并记入 `skippedExisting`；其余已存在文件先备份再覆盖并计入 `overwrittenExisting`；备份在成功时清理、失败/取消时回滚恢复。
+- 单文件下载失败不拖死整包：按该文件的 URLs 依次尝试（沿用 §5 候选/禁源/状态码口径），全部失败则该文件记入 `failedFiles`（path + 逐 URL 的 url/host/code/message/detail）并继续后续文件；结果与元数据均回传失败清单。
+- 取消/失败清理：新实例删除本次创建的全部路径（含 libraries/assets/versions 新增文件、解压半成品、`.part` 残留）并注销实例记录（安装前根目录不存在时整目录删除）；现有实例恢复被覆盖文件备份、删除本次新增内容，用户原有目录与文件（如预置 libraries 文件、config）原样保留；versions/ 下本次新建的版本目录删除，实例记录恢复原 versionId/loader。
+- 进度口径（第 3 节 task:progress）：total 固定 = Σ max(fileSize,1) + overrides 解压字节 + client-overrides 解压字节（至少 1）；done 只增不减并 clamp 到 total；phase 依次为 `install`（准备、装 MC 与加载器）→ `download`（files[] 下载）→ `extract`（overrides 解压）→ `install`（写元数据），完成时补发 done=total。
+- 元数据落点：`<实例目录>/.blockrealm/modpack.json`；字段：`source, name, versionId, summary?, fileName, instanceId, minecraftVersion, loaderType, loaderVersion, installedAt（毫秒时间戳）, filesCount, installedFilesCount, skippedFiles, overridesCount, overridesApplied, clientOverridesCount, clientOverridesApplied, failedFiles, skippedExisting, unknownDependencies`。
+- 前端：新增「整合包」页（`src/pages/Modpacks.tsx`）与侧栏入口；流程为选择 .mrpack（pick_file purpose=import_mrpack）→ 解析预览 → 新实例（名称/目录/shared|isolated）或现有实例 → 安装确认 → 任务进度（按阶段）→ 失败清单与元数据落点。只新增，不改已有页面行为。
+
+### 15.3 调用层瞬时网络重试（开工四新发现，补强既有链路）
+
+- 现象：真实网络下（代理）下载 resources.download.minecraft.net 资源约 1/200 请求出现瞬时 SSL 连接失败，下载引擎返回 `NETWORK_TIMEOUT`；原安装器任一文件最终失败即整包回滚，真实 .mrpack 无法安装完成。
+- 处理：downloader.rs 新增调用层辅助 `retry_transient(ctl, max_retries, op)`：仅对 `NETWORK_TIMEOUT` / `RATE_LIMITED` 整轮重试最多 2 次（150ms×次数退避、响应取消），不改变 §5 候选顺序与禁源口径，不在单候选上原地重试，`404/哈希失败` 不重试。接入点：install.rs（download_jobs、repair_libraries、版本 JSON 拉取）、loaders.rs（fetch_bytes、安装器/overlay 下载）、modpack.rs（单 URL 下载）。
+- 影响：命令出入参、错误码与桌面端既有交互不变；仅提升瞬时网络失败下的安装成功率。
+
+### 15.4 验证结果（2027-01-01）
+
+- **真实 .mrpack 安装（验收 1）**：样本 `mrpack_samples/fps_modpack_1.8.mrpack`（FPS Modpack 1.8，MC 1.20.1，fabric-loader 0.15.10，12 files / 10,056,926 bytes / 13 overrides）→ 新实例（isolated）：
+  - 23:30:57 开始安装 MC 1.20.1（3631 文件），23:42:21 完成；23:42:21 安装 Fabric 0.15.10，23:44:08 完成（3639 文件）；23:44:08–23:48:10 下载 files[] 12/12（sha1+sha512 均校验）、应用 overrides 13/13、写 `.blockrealm/modpack.json`，failedFiles=[]。
+  - 启动：`launch.log` 出现「组装完成 … mainClass=net.fabricmc.loader.impl.launch.knot.KnotClient」「主类启动 … pid=14337」，xvfb 下观察 8 秒进程存活（未崩溃）。
+- **验收 2–9**：由 `modpack::tests` 11 条单测 + 真实验收输出佐证（overrides/client-overrides 剥前缀落位、env unsupported 跳过清单、依赖自动装、取消无残留、重名不覆盖、CurseForge/普通 zip 拒绝文案、恶意 path 写盘前拒绝、单文件失败逐源明细），逐条结果见 `docs/进度台账.md` 开工四结案。
+- **测试**：`cargo test --workspace` 131 passed / 0 failed / 8 ignored；前端 `tsc --noEmit` 通过、`npm run build` 通过、`npm test` 54 passed。
+
+### 15.5 自己发现的新问题 / 与提示词冲突
+
+- **启动 classpath 漏掉「只有 maven 坐标」的库（已修）**：Fabric profile 的 libraries 只有 `name`（无 `downloads` 对象），原 `launch.rs::build_classpath` 只认 `downloads.artifact.path`，导致真实启动 `ClassNotFoundException: net.fabricmc.loader.impl.launch.knot.KnotClient`；已改为缺 `downloads` 时按 `maven_path_url` 生成与 `plan_core_jobs` 相同的落盘路径，并新增单测 `classpath_includes_maven_only_libraries`。
+- **重试路径残留 `.part`（已修）**：真实安装中发现 `mods/fabric-api-0.92.1+1.20.1.jar.part`（单线程失败后重试走多线程合并，旧 `.part` 未被清理）；已在 `downloader.rs` 下载成功/命中缓存后清理 `part_path(dest)`。
+- **1.20.1 资源体量**：assets 索引 3600 对象合计 654,757,965 字节（最大单文件约 18MB 音乐 ogg），真实网络经代理约 0.3~1.5MB/s；完整安装耗时明显高于静态文件，测试与验收需预留时间。
+- **CurseForge 整合包无真实样本**：仅按官方格式认知（ZIP 根 `manifest.json`）实现检测与拒绝，真实 CurseForge 整合包需 API Key/直链，本阶段未取得真实样本（未申请 Key）；已用手工构造的 CurseForge 风格 zip 与普通 zip 覆盖测试。
+- **现有实例加载器校验存在冗余分支**：`modpack.rs` 中「versionId 非空且 loaderType 非 vanilla 且不一致」的判断在前一条检查后不可达，保留作防御，无行为影响。
+- Windows 实体机上的整合包安装/启动仍未实测（沿用 §13 缺口）；Android 端属开工五范围。

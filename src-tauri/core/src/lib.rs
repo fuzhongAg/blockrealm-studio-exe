@@ -6,6 +6,7 @@
 //! - 长任务一律走 task 底座（taskId + task:progress / task:done / task:error / task:cancelled）。
 
 pub mod account;
+pub mod archive;
 pub mod authorize;
 pub mod core;
 pub mod downloader;
@@ -16,6 +17,8 @@ pub mod java;
 pub mod launch;
 pub mod loaders;
 pub mod logs;
+pub mod modpack;
+pub mod resource;
 pub mod task;
 pub mod versions;
 

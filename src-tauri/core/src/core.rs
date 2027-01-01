@@ -8,14 +8,16 @@
 //! 这些目录只允许内部代码访问，不接受外部传入路径。
 
 use crate::account::AccountService;
-use crate::authorize::DirAuthorizer;
-use crate::downloader::{DownloadEngine, DEFAULT_CONCURRENCY};
+use crate::authorize::{DirAuthorizer, FileAuthorizer};
+use crate::downloader::{DownloadEngine, DownloadSource, SourceKind, DEFAULT_CONCURRENCY};
 use crate::install::VersionInstaller;
 use crate::instance::InstanceManager;
 use crate::java::{JavaService, DEFAULT_ADOPTIUM_URL};
 use crate::launch::Launcher;
 use crate::loaders::LoaderService;
 use crate::logs::Logs;
+use crate::modpack::ModpackService;
+use crate::resource::ResourceService;
 use crate::task::TaskManager;
 use crate::versions::{VersionListService, DEFAULT_MANIFEST_URL};
 use std::fs;
@@ -36,6 +38,7 @@ pub struct Core {
     pub tasks: TaskManager,
     pub logs: Arc<Logs>,
     pub authorizer: DirAuthorizer,
+    pub file_authorizer: Arc<FileAuthorizer>,
     pub account: Arc<AccountService>,
     pub instances: Arc<InstanceManager>,
     pub versions: Arc<VersionListService>,
@@ -44,6 +47,8 @@ pub struct Core {
     pub installer: VersionInstaller,
     pub loaders: LoaderService,
     pub launcher: Launcher,
+    pub resource: ResourceService,
+    pub modpack: ModpackService,
 }
 
 impl Core {
@@ -64,8 +69,35 @@ impl Core {
             dirs.data.clone(),
             DEFAULT_ADOPTIUM_URL.to_string(),
         )?);
-        // 下载引擎：并发 8、官方源兜底（镜像候选列表后续里程碑配置化）。
-        let engine = DownloadEngine::official_only(DEFAULT_CONCURRENCY);
+        // 下载引擎：并发 8、官方源兜底；社区 CDN 源（Modrinth / Hangar / ForgeCDN）按社区超时 20s。
+        let sources = vec![
+            DownloadSource::official(),
+            DownloadSource {
+                id: "modrinth".to_string(),
+                kind: SourceKind::Community,
+                base_url: "https://cdn.modrinth.com".to_string(),
+                replaces: vec!["https://cdn.modrinth.com".to_string()],
+            },
+            DownloadSource {
+                id: "hangar".to_string(),
+                kind: SourceKind::Community,
+                base_url: "https://hangar.papermc.io".to_string(),
+                replaces: vec![
+                    "https://hangar.papermc.io".to_string(),
+                    "https://cdn.hangar.papermc.io".to_string(),
+                ],
+            },
+            DownloadSource {
+                id: "curseforge".to_string(),
+                kind: SourceKind::Community,
+                base_url: "https://mediafilez.forgecdn.net".to_string(),
+                replaces: vec![
+                    "https://mediafilez.forgecdn.net".to_string(),
+                    "https://edge.forgecdn.net".to_string(),
+                ],
+            },
+        ];
+        let engine = DownloadEngine::new(sources, DEFAULT_CONCURRENCY, Vec::new());
         let installer = VersionInstaller::new(engine.clone(), versions.clone(), logs.clone());
         let loaders = LoaderService::new(
             engine.clone(),
@@ -74,11 +106,34 @@ impl Core {
             logs.clone(),
         );
         let launcher = Launcher::new(java.clone(), logs.clone(), installer.clone());
+        let tasks = TaskManager::new();
+        let file_authorizer = Arc::new(FileAuthorizer::new());
+        let resource = ResourceService::new(
+            engine.clone(),
+            instances.clone(),
+            installer.clone(),
+            launcher.clone(),
+            logs.clone(),
+            tasks.clone(),
+            file_authorizer.clone(),
+            dirs.config.clone(),
+        );
+        let modpack = ModpackService::new(
+            engine.clone(),
+            instances.clone(),
+            installer.clone(),
+            loaders.clone(),
+            launcher.clone(),
+            logs.clone(),
+            tasks.clone(),
+            file_authorizer.clone(),
+        );
         Ok(Self {
             dirs,
-            tasks: TaskManager::new(),
+            tasks,
             logs,
             authorizer: DirAuthorizer::new(),
+            file_authorizer,
             account,
             instances,
             versions,
@@ -87,6 +142,8 @@ impl Core {
             installer,
             loaders,
             launcher,
+            resource,
+            modpack,
         })
     }
 

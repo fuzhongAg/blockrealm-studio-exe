@@ -33,6 +33,9 @@ pub enum ErrorCode {
     InstanceNotFound,
     InstanceBusy,
     ImportConflict,
+    FileTooLarge,
+    ResourceNotFound,
+    ResourceInUse,
     // 启动
     JavaNotFound,
     JavaVersionMismatch,
@@ -62,6 +65,9 @@ impl ErrorCode {
             ErrorCode::InstanceNotFound => "INSTANCE_NOT_FOUND",
             ErrorCode::InstanceBusy => "INSTANCE_BUSY",
             ErrorCode::ImportConflict => "IMPORT_CONFLICT",
+            ErrorCode::FileTooLarge => "FILE_TOO_LARGE",
+            ErrorCode::ResourceNotFound => "RESOURCE_NOT_FOUND",
+            ErrorCode::ResourceInUse => "RESOURCE_IN_USE",
             ErrorCode::JavaNotFound => "JAVA_NOT_FOUND",
             ErrorCode::JavaVersionMismatch => "JAVA_VERSION_MISMATCH",
             ErrorCode::LoaderUnsupported => "LOADER_UNSUPPORTED",
@@ -206,6 +212,9 @@ mod tests {
             ErrorCode::InstanceNotFound,
             ErrorCode::InstanceBusy,
             ErrorCode::ImportConflict,
+            ErrorCode::FileTooLarge,
+            ErrorCode::ResourceNotFound,
+            ErrorCode::ResourceInUse,
             ErrorCode::JavaNotFound,
             ErrorCode::JavaVersionMismatch,
             ErrorCode::LoaderUnsupported,
@@ -222,7 +231,8 @@ mod tests {
                         | "NOT_IMPLEMENTED" | "UNAUTHORIZED_REQUEST" | "PERMISSION_DENIED"
                         | "DIR_NOT_AUTHORIZED" | "FILE_NOT_AUTHORIZED" | "JAVA_NOT_AUTHORIZED"
                         | "INSTANCE_PATH_INVALID" | "INSTANCE_NOT_FOUND" | "INSTANCE_BUSY"
-                        | "IMPORT_CONFLICT" | "JAVA_NOT_FOUND" | "JAVA_VERSION_MISMATCH"
+                        | "IMPORT_CONFLICT" | "FILE_TOO_LARGE" | "RESOURCE_NOT_FOUND"
+                        | "RESOURCE_IN_USE" | "JAVA_NOT_FOUND" | "JAVA_VERSION_MISMATCH"
                         | "LOADER_UNSUPPORTED" | "TASK_CANCELLED" | "AUTH_FAILED" | "TOKEN_EXPIRED"
                 ),
                 "表外错误码：{s}"

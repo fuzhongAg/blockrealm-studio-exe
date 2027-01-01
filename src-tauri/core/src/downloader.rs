@@ -16,7 +16,7 @@
 
 use crate::error::{ApiError, ErrorCode};
 use crate::task::{Phase, TaskCtl};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -146,6 +146,37 @@ pub struct ExpectedHash {
 pub enum HashAlg {
     Sha1,
     Sha256,
+    Sha512,
+}
+
+/// 调用层有限重试：只对瞬时网络类错误（NETWORK_TIMEOUT / RATE_LIMITED）整轮重来，
+/// 不改变第 5 节的候选顺序、超时预算与禁源口径；每次重试前短暂退避并响应取消/暂停。
+/// 404 判定的 DOWNLOAD_FAILED 与 HASH_MISMATCH 不重试（引擎内已按规则处理）。
+pub fn retry_transient<T>(
+    ctl: &TaskCtl,
+    max_retries: u32,
+    mut op: impl FnMut() -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
+    let mut attempt = 0u32;
+    loop {
+        match op() {
+            Ok(v) => return Ok(v),
+            Err(e) => {
+                let transient = matches!(
+                    e.code,
+                    ErrorCode::NetworkTimeout | ErrorCode::RateLimited
+                );
+                if !transient || attempt >= max_retries {
+                    return Err(e);
+                }
+                attempt += 1;
+                for _ in 0..attempt {
+                    ctl.checkpoint()?;
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+            }
+        }
+    }
 }
 
 /// 单个候选 URL。
@@ -338,6 +369,17 @@ pub fn hash_file(path: &Path, alg: HashAlg) -> std::io::Result<String> {
         }
         HashAlg::Sha256 => {
             let mut h = Sha256::new();
+            loop {
+                let n = f.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                h.update(&buf[..n]);
+            }
+            Ok(h.finalize().iter().map(|b| format!("{:02x}", b)).collect())
+        }
+        HashAlg::Sha512 => {
+            let mut h = Sha512::new();
             loop {
                 let n = f.read(&mut buf)?;
                 if n == 0 {
@@ -716,6 +758,7 @@ impl DownloadEngine {
             })?;
         }
         if dest.is_file() && verify_hashes(dest, hashes) {
+            let _ = fs::remove_file(part_path(dest));
             return Ok(());
         }
         self.url_allowed(url)?;
@@ -735,6 +778,8 @@ impl DownloadEngine {
             }
         }
         if ok {
+            // 重试路径可能残留上一次单线程尝试的 .part（多线程合并路径不碰它）
+            let _ = fs::remove_file(part_path(dest));
             Ok(())
         } else {
             Err(ApiError::new(
@@ -765,7 +810,9 @@ impl DownloadEngine {
         }
         self.url_allowed(url)?;
         let _ = fs::remove_file(dest);
-        self.transfer(url, dest, size, ctl)
+        self.transfer(url, dest, size, ctl)?;
+        let _ = fs::remove_file(part_path(dest));
+        Ok(())
     }
 
     /// 候选循环：多线程尝试 → 单线程整文件重试一轮（规则 1/2/5）。

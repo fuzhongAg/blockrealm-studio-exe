@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
-  Home as HomeIcon, Sparkles, UserRound, Languages, Boxes, Grid3x3, Clock3, Settings, Layers, Gamepad2,
+  Home as HomeIcon, Sparkles, UserRound, Languages, Boxes, Grid3x3, Clock3, Settings, Layers, Gamepad2, Store, Package,
 } from 'lucide-react';
 import { AppProvider, useApp } from './components/AppContext';
 import { Home } from './pages/Home';
 import { Launcher } from './pages/Launcher';
+import { ResourceStore } from './pages/ResourceStore';
+import { Modpacks } from './pages/Modpacks';
 import { Localize } from './pages/Localize';
 import { ModWorkshop } from './pages/ModWorkshop';
 import { Projection } from './pages/Projection';
@@ -15,7 +17,7 @@ import { Mine } from './pages/Mine';
 import { GateModal } from './components/Gate';
 import type { FriendlyError } from './components/AppContext';
 
-const VALID_VIEWS = ['home', 'launcher', 'localize', 'mod', 'projection', 'commands', 'templates', 'apps', 'settings'] as const;
+const VALID_VIEWS = ['home', 'launcher', 'store', 'modpacks', 'localize', 'mod', 'projection', 'commands', 'templates', 'apps', 'settings'] as const;
 type View = (typeof VALID_VIEWS)[number];
 
 function viewFromHash(): View {
@@ -43,6 +45,8 @@ function AppBody() {
   const sidebarItems: { key: string; label: string; icon: typeof HomeIcon; active: boolean; go: () => void }[] = [
     { key: 'home', label: '首页', icon: HomeIcon, active: view === 'home', go: () => navigate('home') },
     { key: 'launcher', label: '游戏实例', icon: Gamepad2, active: view === 'launcher', go: () => navigate('launcher') },
+    { key: 'store', label: '资源商店', icon: Store, active: view === 'store', go: () => navigate('store') },
+    { key: 'modpacks', label: '整合包', icon: Package, active: view === 'modpacks', go: () => navigate('modpacks') },
     { key: 'localize', label: '汉化工坊', icon: Languages, active: view === 'localize', go: () => navigate('localize') },
     { key: 'mod', label: '模组工坊', icon: Boxes, active: view === 'mod', go: () => navigate('mod') },
     { key: 'templates', label: '投影导入', icon: Layers, active: view === 'templates', go: () => navigate('templates') },
@@ -53,6 +57,8 @@ function AppBody() {
   const pageTitle =
     view === 'home' ? '首页' :
     view === 'launcher' ? '游戏实例' :
+    view === 'store' ? '资源商店' :
+    view === 'modpacks' ? '整合包' :
     view === 'localize' ? 'MC 汉化工坊' :
     view === 'mod' ? 'MC 模组工坊' :
     view === 'projection' ? 'AI 创作中心 · 投影工坊' :
@@ -112,6 +118,28 @@ function AppBody() {
           </>
         )}
         {view === 'launcher' && <Launcher />}
+        {view === 'store' && (
+          <>
+            <div className="page-head">
+              <div>
+                <h1 className="page-title">资源商店</h1>
+                <p className="page-sub">Modrinth 搜索与安装 · 依赖自动补齐 · 资源包/光影/存档导入 · 精选清单</p>
+              </div>
+            </div>
+            <ResourceStore />
+          </>
+        )}
+        {view === 'modpacks' && (
+          <>
+            <div className="page-head">
+              <div>
+                <h1 className="page-title">整合包</h1>
+                <p className="page-sub">导入 Modrinth .mrpack · 解析预览 · 安装确认 · 进度与失败清单</p>
+              </div>
+            </div>
+            <Modpacks />
+          </>
+        )}
         {view === 'localize' && (
           <>
             <div className="page-head">

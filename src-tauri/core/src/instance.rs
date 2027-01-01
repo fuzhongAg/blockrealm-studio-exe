@@ -375,6 +375,20 @@ impl InstanceManager {
         Ok(())
     }
 
+    /// 内部回滚：只移除实例登记（不动磁盘目录），供整合包安装失败/取消时撤销本次新建的实例。
+    pub(crate) fn unregister(&self, instance_id: &str) -> Result<(), ApiError> {
+        let mut guard = self.state.lock().map_err(|_| {
+            ApiError::new(ErrorCode::InvalidArgument, "实例登记状态不可用")
+        })?;
+        guard.instances.retain(|r| r.instance_id != instance_id);
+        if guard.current.as_deref() == Some(instance_id) {
+            guard.current = None;
+            let _ = fs::remove_file(self.config_dir.join(CURRENT_FILE));
+        }
+        drop(guard);
+        self.save_registry()
+    }
+
     /// instance/switch：切的是操作上下文，不启停进程、不改实例文件；结果持久化，重启后保持。
     pub fn switch(&self, instance_id: &str) -> Result<(), ApiError> {
         {
@@ -415,6 +429,19 @@ impl InstanceManager {
             .find(|r| r.instance_id == instance_id)
             .cloned()
             .ok_or_else(|| ApiError::new(ErrorCode::InstanceNotFound, "实例不存在或不属于当前账户"))
+    }
+
+    /// shared 模式下指向同一物理目录的所有实例（资源登记共享用）。
+    pub(crate) fn instances_sharing_root(&self, root: &str) -> Vec<String> {
+        match self.state.lock() {
+            Ok(guard) => guard
+                .instances
+                .iter()
+                .filter(|r| r.storage_mode == "shared" && r.dir_path == root)
+                .map(|r| r.instance_id.clone())
+                .collect(),
+            Err(_) => Vec::new(),
+        }
     }
 
     /// 内部更新：install_version 成功后把实例的 versionId 指向刚装好的版本。

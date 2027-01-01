@@ -548,10 +548,26 @@ fn build_classpath(root: &Path, version_id: &str, merged: &Value) -> String {
             if !rules_allow(lib.get("rules")) {
                 continue;
             }
-            if let Some(path) = lib
+            let path = lib
                 .pointer("/downloads/artifact/path")
                 .and_then(|v| v.as_str())
-            {
+                .map(|s| s.to_string())
+                .or_else(|| {
+                    // Fabric/Quilt 等 profile 的 libraries 只有 maven 坐标（name）没有 downloads，
+                    // 与 plan_core_jobs 的落盘路径保持一致：libraries/<group>/<artifact>/<ver>/<artifact>-<ver>.jar
+                    let name = lib.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    if lib.get("downloads").is_none() && !name.is_empty() {
+                        let (p, _) = crate::install::maven_path_url(lib, name);
+                        if p.is_empty() {
+                            None
+                        } else {
+                            Some(p)
+                        }
+                    } else {
+                        None
+                    }
+                });
+            if let Some(path) = path {
                 entries.push(
                     root.join("libraries")
                         .join(path)
@@ -1223,5 +1239,24 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         let start = lines.len().saturating_sub(n);
         lines[start..].join("\n")
+    }
+
+    #[test]
+    fn classpath_includes_maven_only_libraries() {
+        let sep = std::path::MAIN_SEPARATOR;
+        let merged = json!({
+            "libraries": [
+                {"name": "org.ow2.asm:asm:9.6"},
+                {"name": "g:r:1.0", "downloads": {"artifact": {"path": "g/r/1.0/r-1.0.jar"}}},
+                {"name": "g:skip:1.0", "rules": [{"action": "disallow"}]}
+            ]
+        });
+        let cp = build_classpath(Path::new("R"), "fabric-loader-0.15.10-1.20.1", &merged);
+        let asm = format!("R{sep}libraries{sep}org{sep}ow2{sep}asm{sep}asm{sep}9.6{sep}asm-9.6.jar");
+        let art = format!("R{sep}libraries{sep}g{sep}r{sep}1.0{sep}r-1.0.jar");
+        assert!(cp.contains(&asm), "cp={cp}");
+        assert!(cp.contains(&art), "cp={cp}");
+        assert!(!cp.contains("skip"), "被 rules 拒绝的库不应进入 classpath：{cp}");
+        assert!(cp.contains("fabric-loader-0.15.10-1.20.1.jar"), "cp={cp}");
     }
 }

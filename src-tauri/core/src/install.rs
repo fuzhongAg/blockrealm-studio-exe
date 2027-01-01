@@ -276,13 +276,15 @@ impl VersionInstaller {
                         break;
                     }
                     let job = &jobs[idx];
-                    match self.engine.download_file(
-                        &job.url,
-                        &job.dest,
-                        &job.hashes,
-                        job.size,
-                        &quiet,
-                    ) {
+                    match crate::downloader::retry_transient(&quiet, 2, || {
+                        self.engine.download_file(
+                            &job.url,
+                            &job.dest,
+                            &job.hashes,
+                            job.size,
+                            &quiet,
+                        )
+                    }) {
                         Ok(()) => {
                             let d = done_bytes.fetch_add(job.size.unwrap_or(0), Ordering::SeqCst)
                                 + job.size.unwrap_or(0);
@@ -326,8 +328,10 @@ impl VersionInstaller {
                     job.dest.file_name().and_then(|n| n.to_str()).unwrap_or("?")
                 ),
             );
-            self.engine
-                .download_file(&job.url, &job.dest, &job.hashes, job.size, &ctl)?;
+            crate::downloader::retry_transient(&ctl, 2, || {
+                self.engine
+                    .download_file(&job.url, &job.dest, &job.hashes, job.size, &ctl)
+            })?;
             verify_job(job)?;
         }
         Ok(())
@@ -401,7 +405,9 @@ impl VersionInstaller {
             let mut last_err: Option<ApiError> = None;
             for attempt in 0..2 {
                 ctl.checkpoint()?;
-                match self.engine.fetch_bytes(&v.url, ctl) {
+                match crate::downloader::retry_transient(ctl, 2, || {
+                    self.engine.fetch_bytes(&v.url, ctl)
+                }) {
                     Ok(bytes) => {
                         if !v.sha1.is_empty()
                             && !sha1_hex(&bytes).eq_ignore_ascii_case(&v.sha1)
@@ -620,7 +626,7 @@ pub(crate) fn rules_allow(rules: Option<&Value>) -> bool {
     allowed
 }
 
-fn maven_path_url(lib: &Value, name: &str) -> (String, String) {
+pub(crate) fn maven_path_url(lib: &Value, name: &str) -> (String, String) {
     let parts: Vec<&str> = name.split(':').collect();
     if parts.len() < 3 {
         return (String::new(), String::new());

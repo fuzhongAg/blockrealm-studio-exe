@@ -11,6 +11,163 @@ export interface PickDirOut {
   mode: string;
 }
 
+export interface PickFileOut {
+  fileId: string;
+  fileName: string;
+  sizeBytes: number;
+  pathMasked: string;
+}
+
+// ---------- 整合包（开工四 M13–M16，见 CONTRACT §15） ----------
+
+export interface ModpackSkippedFileOut {
+  path: string;
+  reason: string;
+}
+
+export interface ModpackInspectOut {
+  fileName: string;
+  name: string;
+  versionId: string;
+  summary?: string;
+  formatVersion: number;
+  game: string;
+  minecraftVersion: string;
+  loaderType: string;
+  loaderVersion: string;
+  unknownDependencies: string[];
+  filesCount: number;
+  installFilesCount: number;
+  downloadBytes: number;
+  overridesCount: number;
+  clientOverridesCount: number;
+  skippedFiles: ModpackSkippedFileOut[];
+}
+
+export interface ModpackAttemptOut {
+  url: string;
+  host: string;
+  code: string;
+  message: string;
+  detail?: string;
+}
+
+export interface ModpackFailedFileOut {
+  path: string;
+  attempts: ModpackAttemptOut[];
+}
+
+export interface ModpackInstallResult {
+  instanceId: string;
+  instanceName: string;
+  versionId: string;
+  minecraftVersion: string;
+  loaderType: string;
+  loaderVersion: string;
+  filesCount: number;
+  installedFilesCount: number;
+  skippedFiles: ModpackSkippedFileOut[];
+  failedFiles: ModpackFailedFileOut[];
+  overridesCount: number;
+  overridesApplied: number;
+  clientOverridesCount: number;
+  clientOverridesApplied: number;
+  skippedExisting: string[];
+  overwrittenExisting: string[];
+  unknownDependencies: string[];
+  metadataFile: string;
+}
+
+export interface PickFilesOut {
+  files: PickFileOut[];
+  fileIds: string[];
+  names: string[];
+}
+
+export interface ResourceSearchItem {
+  projectId: string;
+  provider: string;
+  title: string;
+  iconUrl: string;
+  downloads: number;
+}
+
+export interface ResourceSearchOut {
+  items: ResourceSearchItem[];
+  nextCursor: string;
+}
+
+export interface ResourceVersionHashes {
+  sha1?: string;
+  sha512?: string;
+}
+
+export interface ResourceVersionOut {
+  versionId: string;
+  gameVersions: string[];
+  loaders: string[];
+  fileName: string;
+  fileSize: number;
+  hashes: ResourceVersionHashes;
+}
+
+export interface ResourceGetVersionsOut {
+  versions: ResourceVersionOut[];
+}
+
+export interface ResourceItemOut {
+  resourceId: string;
+  type: string;
+  fileName: string;
+  sourceProvider: string;
+  projectId: string | null;
+  versionId: string | null;
+  license: string;
+  installedAt: number;
+}
+
+export interface ResourceListOut {
+  items: ResourceItemOut[];
+  total: number;
+}
+
+export interface ImportConflictOut {
+  fileName: string;
+  resolved: string;
+  renamedTo?: string;
+}
+
+export interface ResourceImportOut {
+  importedResourceIds: string[];
+  conflicts: ImportConflictOut[];
+}
+
+export interface ResourceScanSkipped {
+  fileName: string;
+  reason: string;
+}
+
+export interface ResourceScanOut {
+  registered: Array<{ resourceId: string; type: string; fileName: string; sourceProvider: string }>;
+  skipped: ResourceScanSkipped[];
+  partial: boolean;
+}
+
+export interface ResourceDownloadResult {
+  installed: Array<{
+    projectId: string;
+    versionId: string;
+    fileName: string;
+    resourceId: string;
+    isRoot: boolean;
+  }>;
+  alreadyInstalled: Array<{ projectId: string; versionId: string; resourceId: string }>;
+  missing: Array<{ projectId: string; versionId: string; fileName: string; code: string; message: string }>;
+  optional: Array<{ projectId: string; title: string }>;
+  notAutoInstalled: Array<{ projectId: string; title: string }>;
+  satisfied: Array<{ projectId: string; title: string }>;
+}
+
 export interface InstanceOut {
   instanceId: string;
   instanceType: string;
@@ -191,6 +348,104 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 export const launcherApi = {
   pickDir(title: string, purpose: string, mode: string) {
     return call<PickDirOut>('pick_dir', { title, purpose, mode });
+  },
+  pickFile(
+    title: string,
+    purpose: string,
+    filters?: string[],
+    allowMultiple = false,
+  ) {
+    return call<PickFileOut | PickFilesOut>('pick_file', {
+      title,
+      purpose,
+      filters: filters ?? null,
+      allowMultiple,
+    });
+  },
+  resourceSearch(params: {
+    keyword: string;
+    type?: string;
+    version?: string;
+    loader?: string;
+    provider?: string;
+    cursor?: string;
+    pageSize?: number;
+  }) {
+    return call<ResourceSearchOut>('resource_search', { params });
+  },
+  resourceGetVersions(projectId: string, provider?: string) {
+    return call<ResourceGetVersionsOut>('resource_get_versions', {
+      params: { projectId, provider: provider ?? null },
+    });
+  },
+  resourceDownload(params: {
+    projectId: string;
+    versionId: string;
+    provider?: string;
+    instanceId: string;
+    type: string;
+  }) {
+    return call<{ taskId: string }>('resource_download', { params });
+  },
+  resourceList(instanceId: string, type?: string) {
+    return call<ResourceListOut>('resource_list', {
+      params: { instanceId, type: type ?? null },
+    });
+  },
+  resourceScan(instanceId: string) {
+    return call<ResourceScanOut>('resource_scan', { params: { instanceId } });
+  },
+  resourceImportLocal(params: {
+    fileId: string;
+    instanceId: string;
+    type: string;
+    conflictStrategy?: string;
+  }) {
+    return call<ResourceImportOut>('resource_import_local', {
+      params: {
+        fileId: params.fileId,
+        instanceId: params.instanceId,
+        type: params.type,
+        conflictStrategy: params.conflictStrategy ?? null,
+      },
+    });
+  },
+  resourceRemove(instanceId: string, resourceId: string, deleteFile: boolean) {
+    return call<{ ok: boolean }>('resource_remove', {
+      params: { instanceId, resourceId, deleteFile },
+    });
+  },
+  curseforgeInstallLink(params: {
+    url: string;
+    instanceId: string;
+    type: string;
+  }) {
+    return call<{ taskId: string }>('curseforge_install_link', { params });
+  },
+  modpackInspect(fileId: string) {
+    return call<ModpackInspectOut>('modpack_inspect', { params: { fileId } });
+  },
+  modpackInstall(params: {
+    fileId: string;
+    targetMode: 'new' | 'existing';
+    instanceId?: string;
+    dirId?: string;
+    storageMode?: 'shared' | 'isolated';
+    instanceName?: string;
+  }) {
+    return call<{ taskId: string }>('modpack_install', {
+      params: {
+        fileId: params.fileId,
+        targetMode: params.targetMode,
+        instanceId: params.instanceId ?? null,
+        dirId: params.dirId ?? null,
+        storageMode: params.storageMode ?? null,
+        instanceName: params.instanceName ?? null,
+      },
+    });
+  },
+  openExternal(url: string) {
+    return call<{ ok: boolean }>('open_external', { url });
   },
   accountGetStatus() {
     return call<AccountStatusOut>('account_get_status');

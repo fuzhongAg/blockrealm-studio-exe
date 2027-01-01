@@ -10,13 +10,20 @@
 // M1 命令：fs/pick_dir、launcher/scan_game_dir、instance/create|list|delete|switch、
 // launcher/list_available_versions（invoke 名去斜杠改下划线，CONTRACT.md 第 1 节为定稿）。
 
-use blockrealm_core::authorize::{DirMode, DirPurpose};
+use blockrealm_core::authorize::{
+    DirMode, DirPurpose, FileAuthorizer, FilePurpose, PickFileOut, PickFilesOut,
+};
 use blockrealm_core::core::{AppDirs, Core};
 use blockrealm_core::error::{ApiError, ApiFailure, ErrorCode};
 use blockrealm_core::instance::{self, CreateParams};
 use blockrealm_core::install::VersionInfo;
 use blockrealm_core::launch::LaunchOptions;
 use blockrealm_core::logs::LogType;
+use blockrealm_core::modpack::{InspectParams, InstallParams};
+use blockrealm_core::resource::{
+    CurseForgeLinkParams, DownloadParams, GetVersionsParams, ImportLocalParams,
+    ListResourcesParams, RemoveResourceParams, ScanParams, SearchParams,
+};
 use blockrealm_core::task::{TaskCancelReason, TaskEvent};
 use serde::Serialize;
 use std::sync::Arc;
@@ -95,6 +102,246 @@ async fn pick_dir(
         .pick(purpose, mode, path)
         .map_err(ApiFailure::from)?;
     Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+}
+
+/// fs/pick_file({ title, purpose, filters?, allowMultiple? })：系统文件选择器（1.3.0）。
+/// 扩展名过滤由原生层强制；单选出 PickFileOut，多选出 PickFilesOut；取消返回 INVALID_ARGUMENT。
+#[tauri::command]
+async fn pick_file(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+    purpose: String,
+    filters: Option<Vec<String>>,
+    allow_multiple: Option<bool>,
+) -> Result<serde_json::Value, ApiFailure> {
+    let purpose = FilePurpose::parse(&purpose).map_err(ApiFailure::from)?;
+    let exts = FileAuthorizer::normalize_filters(purpose, filters.as_deref())
+        .map_err(ApiFailure::from)?;
+    let multiple = allow_multiple.unwrap_or(false);
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app.dialog().file().set_title(&title);
+        if !exts.is_empty() {
+            let cleaned: Vec<String> = exts
+                .iter()
+                .map(|e| e.trim_start_matches('.').to_string())
+                .collect();
+            let refs: Vec<&str> = cleaned.iter().map(|s| s.as_str()).collect();
+            dialog = dialog.add_filter("允许的文件", &refs);
+        }
+        if multiple {
+            dialog
+                .blocking_pick_files()
+                .map(|list| {
+                    list.into_iter()
+                        .filter_map(|f| f.into_path().ok())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        } else {
+            dialog
+                .blocking_pick_file()
+                .and_then(|f| f.into_path().ok())
+                .into_iter()
+                .collect::<Vec<_>>()
+        }
+    })
+    .await
+    .map_err(|e| {
+        ApiFailure::from(ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("文件选择器异常：{e}"),
+        ))
+    })?;
+    if picked.is_empty() {
+        return Err(ApiFailure::from(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "未选择文件（已取消）",
+        )));
+    }
+    if multiple {
+        let mut files: Vec<PickFileOut> = Vec::new();
+        for path in picked {
+            let out = state
+                .core
+                .file_authorizer
+                .pick_out(purpose, path)
+                .map_err(ApiFailure::from)?;
+            files.push(out);
+        }
+        let out = PickFilesOut {
+            file_ids: files.iter().map(|f| f.file_id.clone()).collect(),
+            names: files.iter().map(|f| f.file_name.clone()).collect(),
+            files,
+        };
+        Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+    } else {
+        let out = state
+            .core
+            .file_authorizer
+            .pick_out(purpose, picked[0].clone())
+            .map_err(ApiFailure::from)?;
+        Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+    }
+}
+
+/// resource/search（1.3.4）。
+#[tauri::command]
+fn resource_search(
+    state: State<'_, AppState>,
+    params: SearchParams,
+) -> Result<serde_json::Value, ApiFailure> {
+    let out = state.core.resource.search(&params).map_err(ApiFailure::from)?;
+    Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+}
+
+/// resource/get_versions（1.3.4）。
+#[tauri::command]
+fn resource_get_versions(
+    state: State<'_, AppState>,
+    params: GetVersionsParams,
+) -> Result<serde_json::Value, ApiFailure> {
+    let out = state
+        .core
+        .resource
+        .get_versions(&params)
+        .map_err(ApiFailure::from)?;
+    Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+}
+
+/// resource/download（1.3.4）：长任务，返回 taskId。
+#[tauri::command]
+fn resource_download(
+    state: State<'_, AppState>,
+    params: DownloadParams,
+) -> Result<serde_json::Value, ApiFailure> {
+    let out = state
+        .core
+        .resource
+        .download(&params)
+        .map_err(ApiFailure::from)?;
+    Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+}
+
+/// resource/list（1.3.4）。
+#[tauri::command]
+fn resource_list(
+    state: State<'_, AppState>,
+    params: ListResourcesParams,
+) -> Result<serde_json::Value, ApiFailure> {
+    let out = state.core.resource.list(&params).map_err(ApiFailure::from)?;
+    Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+}
+
+/// resource/scan（1.3.4）。
+#[tauri::command]
+fn resource_scan(
+    state: State<'_, AppState>,
+    params: ScanParams,
+) -> Result<serde_json::Value, ApiFailure> {
+    let out = state.core.resource.scan(&params).map_err(ApiFailure::from)?;
+    Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+}
+
+/// resource/import_local（1.3.4）。
+#[tauri::command]
+fn resource_import_local(
+    state: State<'_, AppState>,
+    params: ImportLocalParams,
+) -> Result<serde_json::Value, ApiFailure> {
+    let out = state
+        .core
+        .resource
+        .import_local(&params)
+        .map_err(ApiFailure::from)?;
+    Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+}
+
+/// resource/remove（1.3.4）。
+#[tauri::command]
+fn resource_remove(
+    state: State<'_, AppState>,
+    params: RemoveResourceParams,
+) -> Result<serde_json::Value, ApiFailure> {
+    let out = state.core.resource.remove(&params).map_err(ApiFailure::from)?;
+    Ok(out)
+}
+
+/// resource/register：内部接口，前端直调一律 UNAUTHORIZED_REQUEST（1.3.4）。
+#[tauri::command]
+fn resource_register() -> Result<serde_json::Value, ApiFailure> {
+    Err(ApiFailure::from(ApiError::new(
+        ErrorCode::UnauthorizedRequest,
+        "resource/register 为内部接口，前端不可直接调用",
+    )))
+}
+
+/// modpack/inspect（开工四 M13）：解析 .mrpack 或检测 CurseForge .zip，不写盘。
+#[tauri::command]
+fn modpack_inspect(
+    state: State<'_, AppState>,
+    params: InspectParams,
+) -> Result<serde_json::Value, ApiFailure> {
+    let out = state.core.modpack.inspect(&params).map_err(ApiFailure::from)?;
+    Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+}
+
+/// modpack/install（开工四 M13/M15/M16）：长任务，返回 taskId。
+#[tauri::command]
+fn modpack_install(
+    state: State<'_, AppState>,
+    params: InstallParams,
+) -> Result<serde_json::Value, ApiFailure> {
+    let out = state
+        .core
+        .modpack
+        .install(&state.core.authorizer, &params)
+        .map_err(ApiFailure::from)?;
+    Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+}
+
+/// CurseForge 链接安装（v11 4.3 免 Key 路径，非 1.3 契约接口，见 CONTRACT §14）。
+#[tauri::command]
+fn curseforge_install_link(
+    state: State<'_, AppState>,
+    params: CurseForgeLinkParams,
+) -> Result<serde_json::Value, ApiFailure> {
+    let out = state
+        .core
+        .resource
+        .curseforge_install_link(&params)
+        .map_err(ApiFailure::from)?;
+    Ok(serde_json::to_value(out).map_err(serialize_failure)?)
+}
+
+/// 用系统默认浏览器打开外部链接（仅 http/https；CurseForge 搜索跳转用）。
+#[tauri::command]
+fn open_external(url: String) -> Result<serde_json::Value, ApiFailure> {
+    let u = url.trim();
+    if !(u.starts_with("https://") || u.starts_with("http://"))
+        || u.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(ApiFailure::from(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "只允许打开 http(s) 链接",
+        )));
+    }
+    let spawned = if cfg!(target_os = "windows") {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", u])
+            .spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(u).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(u).spawn()
+    };
+    match spawned {
+        Ok(_) => Ok(serde_json::json!({ "ok": true })),
+        Err(e) => Err(ApiFailure::from(
+            ApiError::new(ErrorCode::InvalidArgument, "无法打开系统浏览器")
+                .with_detail(e.to_string()),
+        )),
+    }
 }
 
 /// account/login_offline(playerName) → { accountId }（1.3.2）。
@@ -378,6 +625,19 @@ pub fn run() {
             native_capabilities,
             app_info,
             pick_dir,
+            pick_file,
+            resource_search,
+            resource_get_versions,
+            resource_download,
+            resource_list,
+            resource_scan,
+            resource_import_local,
+            resource_remove,
+            resource_register,
+            modpack_inspect,
+            modpack_install,
+            curseforge_install_link,
+            open_external,
             account_login_offline,
             account_get_status,
             account_logout,
