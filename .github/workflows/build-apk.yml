@@ -3,9 +3,6 @@ name: build-apk
 # 手动触发（不在 push 时自动跑）；先跑测试，通过才打包；产物推到 apk 库的 Release。
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/build-apk.yml'
 
 permissions:
   # 发布到 Release 需要写权限（优先用 RELEASE_TOKEN，未配置时回退到同库的 github.token）
