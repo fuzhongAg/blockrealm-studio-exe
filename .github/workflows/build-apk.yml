@@ -10,6 +10,7 @@ permissions:
 
 env:
   RELEASE_REPO: fuzhongAg/blockrealm-studio-apk
+  ANDROID_NDK_VERSION: 27.0.12077973
 
 jobs:
   test-and-build:
@@ -34,11 +35,10 @@ jobs:
       - name: 安装前端依赖
         run: npm ci
 
-      - name: 构建前端产物
-        run: npm run build
-
-      - name: 配置 Rust 环境
+      - name: 配置 Rust 环境与 Android 目标（M17）
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
       - name: 缓存 Rust 构建产物
         uses: swatinem/rust-cache@v2
@@ -49,17 +49,12 @@ jobs:
         run: cargo test --workspace
         working-directory: src-tauri
 
-      - name: 读取版本号（tauri.conf.json）
+      - name: 读取版本号（package.json）
         id: ver
         run: |
-          # tauri.conf.json 的 version 可能是 "../package.json" 引用，需解析到实际版本号
-          VERSION=$(node -e "const fs=require('fs'),p=require('path');let v=require('./src-tauri/tauri.conf.json').version;if(v.endsWith('.json'))v=JSON.parse(fs.readFileSync(p.resolve('src-tauri',v),'utf8')).version;process.stdout.write(v)")
+          VERSION=$(node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-
-      # android/ 原生目录已提交到 Git，CI 只执行 cap sync 把最新 dist 同步进原生工程。
-      - name: 同步前端代码到 Android 工程
-        run: npx cap sync android
 
       - name: 配置 JDK 17
         uses: actions/setup-java@v4
@@ -71,22 +66,25 @@ jobs:
       - name: 配置 Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: 安装 Android SDK 平台与构建工具
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - name: 安装 Android SDK 平台、构建工具与 NDK（与 M17 工程配置一致）
+        run: sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;${ANDROID_NDK_VERSION}"
 
-      - name: 执行 gradlew assembleDebug
+      - name: 构建 Android debug APK（Tauri Android 外壳，arm64-v8a）
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-        working-directory: android
+          export NDK_HOME="$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}"
+          npx tauri android build --debug --apk --target aarch64 --ci --ignore-version-mismatches
 
       - name: 重命名产物带版本号
         run: |
           mkdir -p out
           VERSION="${{ steps.ver.outputs.version }}"
-          for f in android/app/build/outputs/apk/debug/*.apk; do
-            cp "$f" "out/blockrealm-studio-${VERSION}-debug.apk"
-          done
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "未找到 APK 产物" >&2
+            find src-tauri/gen/android/app/build/outputs -maxdepth 5 -type f || true
+            exit 1
+          fi
+          cp "$APK" "out/blockrealm-studio-${VERSION}-android-debug.apk"
           ls -l out
 
       - name: 推送到 apk 库 Release

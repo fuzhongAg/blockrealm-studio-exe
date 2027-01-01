@@ -314,3 +314,59 @@
 - **CurseForge 整合包无真实样本**：仅按官方格式认知（ZIP 根 `manifest.json`）实现检测与拒绝，真实 CurseForge 整合包需 API Key/直链，本阶段未取得真实样本（未申请 Key）；已用手工构造的 CurseForge 风格 zip 与普通 zip 覆盖测试。
 - **现有实例加载器校验存在冗余分支**：`modpack.rs` 中「versionId 非空且 loaderType 非 vanilla 且不一致」的判断在前一条检查后不可达，保留作防御，无行为影响。
 - Windows 实体机上的整合包安装/启动仍未实测（沿用 §13 缺口）；Android 端属开工五范围。
+
+---
+
+## 16 开工五 · Android 外壳（M17~M21）
+
+### 16.1 M17 · tauri android init 与外壳骨架
+
+- 真实执行：`npx tauri android init --ci --skip-targets-install`。
+  - 首次（未设 `ANDROID_HOME`）输出 `Error: Android SDK not found. Ensure ANDROID_HOME or ANDROID_SDK_ROOT is set`；
+  - 安装 cmdline-tools / `platform-tools` / `platforms;android-35,36,37.0` / `build-tools;35.0.0,36.0.0,37.0.0` / `ndk;27.0.12077973`、JDK 17、4 个 Rust Android target 后再次执行成功。
+- 实际文件变化：新增 `src-tauri/gen/android/`（42 个源码文件，约 600KB，含 Gradle wrapper；构建产物由该目录内 `.gitignore` 忽略）；`.gitignore` 调整为 `src-tauri/gen/*` + `!src-tauri/gen/android` 以便入库（`gen/schemas` 仍不入库）。`src-tauri/Cargo.toml`、`tauri.conf.json` 未被 init 修改。
+- 生成工程配置：`applicationId=com.blockrealm.studio`、`minSdk=24`、`compileSdk=37`、`targetSdk=37`、Gradle 9.9.2、AGP 9.5.2、Kotlin 2.2.x、NDK 27.0.12077973；入口 `MainActivity.kt`，应用名「方界 MC Studio」。
+- 既有 `android/`（Capacitor 7 工程）保留、不删除；本阶段起 Android 外壳以 Tauri Android 工程为准，`build-apk.yml` 改为构建 Tauri Android APK（见 16.5）。
+- 未改动 CONTRACT §1–§15 任何已定条目；未新增 §1 命令。
+
+### 16.2 M18 · 分区存储 / SAF（桌面 fs/pick_dir 契约不变）
+
+- 桌面端行为零变化：`src-tauri/src/lib.rs` 中 `#[cfg(not(target_os = "android"))]` 分支原样保留 tauri-plugin-dialog 调用；`blocking_pick_folder` 在 tauri-plugin-dialog 2.7.3 仅 `#[cfg(desktop)]`（`src/lib.rs:608,633,727,750`，`src/mobile.rs` 无目录选择命令）。
+- Android 端新增 `src-tauri/src/android_saf.rs` + `src-tauri/gen/android/app/src/main/java/com/blockrealm/studio/SafPlugin.kt`，经 `api.register_android_plugin("com.blockrealm.studio", "SafPlugin")` 注册，无新增 JS 权限：
+  - `fs/pick_dir`：Kotlin `pickDirectory` 用 `ACTION_OPEN_DOCUMENT_TREE` + `takePersistableUriPermission`，返回 `{ uri, displayName, path?, allFilesAccess }`；`path` 由 tree documentId 映射为 `/storage/...` 真实路径后交给既有 `DirAuthorizer`（purpose/mode 校验不变）。用户取消 → `INVALID_ARGUMENT`「未选择目录（已取消）」；无法映射（云盘 provider 等）→ `INVALID_ARGUMENT` 并附 URI 提示；插件异常 → `INVALID_ARGUMENT`「目录选择器异常：…」。
+  - `fs/pick_file`：Kotlin `pickFile` 用 `ACTION_OPEN_DOCUMENT`（多选 `EXTRA_ALLOW_MULTIPLE`，按扩展名映射 MIME 过滤），把 `content://` 流复制到应用 `cacheDir/saf-import/` 后返回真实路径；沿用 `FileAuthorizer` 既有扩展名/大小上限校验。取消 → `INVALID_ARGUMENT`「未选择文件（已取消）」。
+  - `AndroidManifest.xml` 增加 `android.permission.MANAGE_EXTERNAL_STORAGE`：映射后的共享存储路径由核心层 `std::fs` 直接读写时需要「所有文件访问」；应用私有目录（Tauri app_data/config/log/cache）不依赖该权限。
+  - 错误码仅复用 §6 既有 `INVALID_ARGUMENT`；未新增错误码。
+- 共享代码必须改动处：`src-tauri/src/lib.rs`（pick_dir/pick_file 的 Android 分支、插件注册、DialogExt import cfg）、新增 `android_saf.rs`；core 零改动。其余为 Android 工程文件与前端（M19/M20）。
+- 已知限制：未实现 SAF `DocumentFile` 逐文件代理读写的完整适配；外部存储权限未授予时共享目录写入可能在真机失败；仅支持本地卷（primary / SD）映射，云盘 provider 会被拒绝；`pick_file` 复制到 cache 的临时文件目前不会自动清理。
+
+### 16.3 M19 · 响应式适配
+
+- 保留现有 960px / 620px 断点；新增 `@media (max-width: 480px)`（`src/theme.css`）：内容区 padding 收缩、顶部栏 `env(safe-area-inset-top)`、底部 tabbar `env(safe-area-inset-bottom)` 且按钮最小高度 46px、卡片/面板 padding 14px、弹窗底部弹出式全宽、输入框字号 16px、按钮最小高度 40px（小按钮 36px）、`.row.between` 换行、Segmented 换行、toast 全宽并上移避开 tabbar、版本列表隐藏第三列、表格横向滚动。
+- `tests/mobile.test.ts` 断言 480px 规则、安全区与 16px 输入字号存在；桌面 >960px 布局未改。
+
+### 16.4 M20 · 数据互通最小链路与「下一期实现」
+
+- 数据互通（前端 `src/lib/interop.ts`，无后端新命令、无新依赖）：以纯文本「互通码」JSON 在桌面与 Android 间复制/粘贴迁移。格式：`{ format: "blockrealm-interop", version: 1, exportedAt, data: Record<key,string> }`。白名单键：`br_ai_settings_v1`（导出时剥离 `apiKey`）、`br_profile_v1`、`br_custom_mods_v1`、`br_redstone_favorites_v1`；上限 2MB、单键 512KB；未知键忽略；非法输入抛中文错误。不包含工程/实例/翻译缓存/自定义背景图/API Key。界面入口：「我的 → 数据互通」（`src/pages/Mine.tsx`）：生成互通码/复制/粘贴导入。
+- 平台判定（`src/lib/platform.ts`）：`isAndroidPlatform()`（UA 含 Android 或 Capacitor.getPlatform()==='android'）、`isTauriRuntime()`、`ANDROID_LAUNCH_TIP = 'Android 端暂不支持在应用内直接启动游戏，将在下一期实现。'`。
+- 启动提示（`src/components/launcher/InstanceDetailModal.tsx`）：Android 端点「启动游戏」只显示提示（`role=status`、`data-testid=android-launch-tip`），不调用 `launch_game`，且不因缺少 Java/版本/账户而禁用按钮；桌面端原有禁用条件与 `launch_game` 参数组装保持不变。非 Tauri 运行时跳过 `list_java_runtimes` 调用。
+
+### 16.5 M21 · APK 打包与签名准备
+
+- `.github/workflows/build-apk.yml` 恢复启用（由 `.disabled` 改名回来）并改为构建 Tauri Android 外壳：`workflow_dispatch` → Linux 壳层依赖 → Node 20 / npm ci → Rust + 4 个 Android target → `cargo test --workspace` → JDK 17 → Android SDK（platform-tools、platforms;android-36、platforms;android-37.0、build-tools;36.0.0、build-tools;37.0.0、ndk;27.0.12077973）→ `npx tauri android build --debug --apk --target aarch64 --ci --ignore-version-mismatches` → 产物改名 `blockrealm-studio-<version>-android-debug.apk` → 推送 apk 库 Release（`fuzhongAg/blockrealm-studio-apk`，tag `v<version>`，`RELEASE_TOKEN || github.token`）。
+- 发布签名准备：`src-tauri/gen/android/app/build.gradle.kts` 新增 `signingConfigs.release`，仅当 `src-tauri/gen/android/keystore.properties` 存在时读取并启用（格式取 Tauri v2 官方文档：`password` / `keyAlias` / `storeFile`）；模板 `keystore.properties.example`；`keystore.properties` 与 `*.jks` 已被忽略。`docs/CI.md` 已记录本地 Android 构建命令与签名步骤。
+- 未提交任何 keystore/密钥。
+
+### 16.6 验证结果与自报问题
+
+- 测试：桌面 `cargo test --workspace` 131 passed / 0 failed / 8 ignored（与阶段 B 基线持平）；前端 `tsc --noEmit` 通过、`npm run build` 通过、`npm test` 59 passed（基线 54 + 新增 5）。
+- 本机 Android 工具链就位：SDK 2.4GB、NDK 27.0.12077973、JDK 17、4 个 Rust target；`aarch64-linux-android` 目标 Rust `cargo` 编译通过。Gradle 首次构建需下载 Gradle 9.9.2（134,970,550 字节）及 Maven 依赖（约 1.1GB 缓存）、并自动补装 `platforms;android-36` 与 `build-tools;36.0.0`。
+- **本机 APK 构建通过**（2027-01-02 02:07）：`npx tauri android build --debug --apk --target aarch64 --ci --ignore-version-mismatches` 成功，产物 `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`（160MB，sha256 `e24e4f29a2c5c6927e6a691e25648af109ff483e59a860acbf422ac6b4e5138d`）；`aapt2 dump badging`：`package=com.blockrealm.studio`、`versionName=0.1.0`、`minSdk=24`、`targetSdk=37`、label「方界 MC Studio」、权限 `INTERNET` + `MANAGE_EXTERNAL_STORAGE`；APK 内含 `lib/arm64-v8a/libblockrealm_studio_lib.so`，`classes7.dex` 中可检索到 `SafPlugin`。首次 Gradle 构建失败于「does not include required runtime symbols」，已在 `lib.rs::run` 增加 `#[cfg_attr(mobile, tauri::mobile_entry_point)]` 后通过（见自报问题 6）。
+- 自报新问题：
+  1. 容器初始无任何 Android SDK/NDK/Android Rust target/JDK 17（已现场安装）；构建期间容器发生一次环境重置，`/tmp`、`/opt/android-sdk`、`~/.gradle` 被清空，已重新安装并重跑。
+  2. 无 `/dev/kvm`、无模拟器/真机：APK 的安装/启动/新建实例/SAF 真机选择/互通码端到端只能留待实体机验证（按 B0.2 记未验证）。
+  3. 原 `build-apk.yml`（.disabled）是 Capacitor 脚本且 JDK 17 与 Capacitor 生成的 Java 21 不兼容；本阶段按 M17 改为 Tauri Android 构建，旧 `android/` Capacitor 工程保留但不再用于发布。
+  4. Android 端目录选择依赖「所有文件访问」权限才能对共享存储做原始路径读写；未做完整 SAF 写穿透，云盘目录不支持。
+  5. Android 端启动游戏（JVM/OpenGL/Minecraft 运行）按约定未实现，仅提示「下一期实现」。
+  6. M17 外壳必需补丁：Tauri Android 要求入口函数带 `tauri::mobile_entry_point`，否则省库校验报 `does not include required runtime symbols`；已在 `src-tauri/src/lib.rs` 的 `run()` 加上 `#[cfg_attr(mobile, tauri::mobile_entry_point)]`，桌面端不受影响。
+  7. 回归复跑说明：本轮首次全量 `cargo test --workspace`（环境重置后重装依赖、负载较高时）出现 1 例既有测试 `java::tests::concurrent_install_two_majors_do_not_collide` 偶发失败（`DOWNLOAD_FAILED 解压产物无法运行 java -version`，探针为 `/bin/sh` 假 java 脚本）；单独重跑及再次全量重跑均通过 131 passed / 0 failed / 8 ignored，core 模块本轮零改动，判定为测试并行/时序偶发而非桌面回归。

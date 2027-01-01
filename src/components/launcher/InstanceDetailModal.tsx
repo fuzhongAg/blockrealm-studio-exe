@@ -15,6 +15,7 @@ import {
 } from '../../lib/launcher-api';
 import { ErrorCard } from './ErrorCard';
 import { OverlayPickerModal } from './OverlayPickerModal';
+import { ANDROID_LAUNCH_TIP, isAndroidPlatform, isTauriRuntime } from '../../lib/platform';
 
 export function InstanceDetailModal({
   instance,
@@ -48,6 +49,9 @@ export function InstanceDetailModal({
   const [launching, setLaunching] = useState(false);
   const [launchOut, setLaunchOut] = useState<LaunchOut | null>(null);
   const [launchError, setLaunchError] = useState<ErrorInfo | null>(null);
+  const [launchTip, setLaunchTip] = useState('');
+  const android = isAndroidPlatform();
+  const tauri = isTauriRuntime();
 
   const loadJava = async () => {
     setLoadingJava(true);
@@ -63,7 +67,12 @@ export function InstanceDetailModal({
   };
 
   useEffect(() => {
+    if (!tauri) {
+      setLoadingJava(false);
+      return;
+    }
     void loadJava();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const installed = useMemo(
@@ -91,9 +100,15 @@ export function InstanceDetailModal({
   };
 
   const launch = async () => {
-    setLaunching(true);
     setLaunchError(null);
     setLaunchOut(null);
+    if (android) {
+      // M20/M17：Android 端不做 JVM/OpenGL 启动，只提示「下一期实现」。
+      setLaunchTip(ANDROID_LAUNCH_TIP);
+      return;
+    }
+    setLaunchTip('');
+    setLaunching(true);
     try {
       const argPreset: string[] = [];
       if (noVsync) argPreset.push('noVsync');
@@ -238,16 +253,21 @@ export function InstanceDetailModal({
         <div className="row" style={{ gap: 8 }}>
           <button
             className="btn primary"
-            disabled={launching || !selectedJavaId || !hasVersion || !account.accountId}
+            disabled={launching || (!android && (!selectedJavaId || !hasVersion || !account.accountId))}
             onClick={() => void launch()}
           >
             {launching ? '正在启动…' : '启动游戏'}
           </button>
-          {!account.accountId && <span className="hint">请先在实例页登录离线账户</span>}
-          {!hasVersion && <span className="hint">请先为该实例安装一个版本</span>}
-          {hasVersion && !selectedJavaId && !loadingJava && <span className="hint">请先安装并选择一个 Java 运行时</span>}
+          {!android && !account.accountId && <span className="hint">请先在实例页登录离线账户</span>}
+          {!android && !hasVersion && <span className="hint">请先为该实例安装一个版本</span>}
+          {!android && hasVersion && !selectedJavaId && !loadingJava && <span className="hint">请先安装并选择一个 Java 运行时</span>}
         </div>
 
+        {launchTip && (
+          <div className="hint" role="status" style={{ marginTop: 10 }} data-testid="android-launch-tip">
+            {launchTip}
+          </div>
+        )}
         {launchOut && (
           <div className="hint" style={{ marginTop: 10 }}>
             已启动：pid={launchOut.pid}，logStreamId={launchOut.logStreamId}（日志写入 launch.log）

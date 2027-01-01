@@ -331,4 +331,33 @@ code, pre, .mono { font-family: var(--mono); }
   .grid-3, .grid-2, .grid-4 { grid-template-columns: 1fr; }
   .page-title { font-size: 21px; }
   .viewer { height: 300px; }
+  .version-row { grid-template-columns: minmax(0, 1fr) 92px; }
+  .version-row > :nth-child(3) { display: none; }
+  .entry-table { display: block; overflow-x: auto; white-space: nowrap; }
+}
+
+/* M19 Android 手机竖屏（360~480px）与安全区适配 */
+@media (max-width: 480px) {
+  .content { padding: 14px 12px calc(86px + env(safe-area-inset-bottom)); }
+  .mobile-topbar { padding: 10px 12px; padding-top: calc(10px + env(safe-area-inset-top)); }
+  .page-head { gap: 10px; margin-bottom: 14px; }
+  .page-head .row { flex-wrap: wrap; }
+  .page-title { font-size: 19px; }
+  .card { padding: 14px; border-radius: 13px; }
+  .panel { padding: 14px; }
+  .modal-mask { padding: 8px; align-items: end; }
+  .modal { max-width: none; max-height: 92vh; padding: 16px; border-radius: 16px 16px 12px 12px; }
+  .field input, .field select, .field textarea, .input, .select, .textarea { font-size: 16px; }
+  .btn { min-height: 40px; padding-left: 14px; padding-right: 14px; }
+  .btn.small { min-height: 36px; }
+  .row.between { flex-wrap: wrap; }
+  .seg { display: flex; flex-wrap: wrap; }
+  .seg button { flex: 1 1 auto; min-height: 34px; }
+  .toast-wrap { left: 10px; right: 10px; bottom: calc(66px + env(safe-area-inset-bottom)); align-items: stretch; }
+  .toast { max-width: none; }
+  .mobile-tabbar { padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+  .mobile-tabbar button { min-height: 46px; font-size: 10.5px; }
+  .entry-table { font-size: 12px; }
+  .instance-card .row.wrap { gap: 8px; }
+  .version-list { max-height: 52vh; }
 }

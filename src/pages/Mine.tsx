@@ -14,9 +14,10 @@ import { generateBuilding } from '../lib/generators';
 import { APP_BUILD, APP_VERSION, CHANGELOG, LEGAL_DOCS, OPEN_SOURCE_NOTICES } from '../data/docs';
 import type { ProviderConfig, AccentTheme } from '../types';
 import { loadCustomBg, applyCustomBg, saveCustomBg } from '../lib/storage';
+import { exportInteropBundle, importInteropBundle } from '../lib/interop';
 
 type SectionId =
-  | 'profile' | 'projects' | 'ai' | 'mc' | 'storage' | 'appearance' | 'notify'
+  | 'profile' | 'projects' | 'ai' | 'mc' | 'storage' | 'appearance' | 'notify' | 'interop'
   | 'help' | 'legal' | 'terms' | 'privacy' | 'disclaimer' | 'community' | 'licenses'
   | 'about' | 'changelog' | 'danger';
 
@@ -37,6 +38,7 @@ const SECTIONS: SectionDef[] = [
   { id: 'storage', title: '存储空间', desc: '真实占用统计与清理', icon: Database, group: '系统' },
   { id: 'appearance', title: '外观与语言', desc: '主题、目标语言与紧凑模式', icon: Palette, group: '系统' },
   { id: 'notify', title: '通知与更新', desc: '更新提醒与版本检查', icon: Bell, group: '系统' },
+  { id: 'interop', title: '数据互通', desc: '桌面 ⇄ 安卓：互通码迁移设置与资料', icon: RefreshCcw, group: '系统' },
   { id: 'help', title: '帮助与反馈', desc: '使用说明与问题反馈', icon: LifeBuoy, group: '支持' },
   { id: 'about', title: '关于与版本', desc: '版本号、构建与更新记录', icon: Scale, group: '支持' },
   { id: 'legal', title: '法律与条款', desc: '协议、隐私与开源许可', icon: Scale, group: '支持' },
@@ -118,6 +120,7 @@ function SectionView({ id, onBack }: { id: SectionId; onBack: () => void }) {
       {id === 'storage' && <StoragePanel />}
       {id === 'appearance' && <AppearancePanel />}
       {id === 'notify' && <NotifyPanel />}
+      {id === 'interop' && <InteropPanel />}
       {id === 'help' && <HelpPanel />}
       {id === 'about' && <AboutPanel onDeep={setDeep} />}
       {id === 'legal' && <LegalPanel onDeep={setDeep} />}
@@ -129,6 +132,74 @@ function SectionView({ id, onBack }: { id: SectionId; onBack: () => void }) {
       {id === 'changelog' && <ChangelogPanel />}
       {id === 'danger' && <DangerPanel />}
     </>
+  );
+}
+
+function InteropPanel() {
+  const { toast } = useApp();
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('互通码已复制到剪贴板', 'ok');
+    } catch {
+      toast('当前环境不支持自动复制，请手动全选复制', 'info');
+    }
+  }
+
+  function generate() {
+    const text = exportInteropBundle();
+    setCode(text);
+    void copy(text);
+  }
+
+  async function doImport() {
+    if (!code.trim()) { toast('请先粘贴互通码', 'err'); return; }
+    setBusy(true);
+    try {
+      const { keys } = importInteropBundle(code);
+      const names = keys.map((k) => ({
+        br_ai_settings_v1: 'AI 设置',
+        br_profile_v1: '个人资料',
+        br_custom_mods_v1: '自定义方块名称',
+        br_redstone_favorites_v1: '红石收藏',
+      } as Record<string, string>)[k] || k);
+      toast(`导入成功：${names.join('、')}（重新进入页面后生效）`, 'ok');
+      window.setTimeout(() => {
+        try { window.location.reload(); } catch { /* ignore */ }
+      }, 800);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '导入失败', 'err');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-title">桌面 ⇄ 安卓 数据互通</div>
+      <div className="hint" style={{ marginBottom: 12 }}>
+        最小互通链路：在 A 端「生成互通码」→ 把文本发到 B 端 → 在 B 端粘贴并「导入」。
+        仅迁移个人资料、AI 设置（不含 API Key）、自定义方块名称与红石收藏；不包含工程文件、实例数据与翻译缓存。
+      </div>
+      <div className="field">
+        <label>互通码（JSON 文本）</label>
+        <textarea
+          className="textarea"
+          style={{ minHeight: 140, fontFamily: 'monospace', fontSize: 12 }}
+          placeholder="点击「生成互通码」或粘贴另一端发来的互通码…"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+        />
+      </div>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <button className="btn primary" onClick={generate}><RefreshCcw size={14} /> 生成互通码</button>
+        <button className="btn" disabled={!code} onClick={() => void copy(code)}>复制</button>
+        <button className="btn" disabled={busy || !code.trim()} onClick={() => void doImport()}>导入互通码</button>
+      </div>
+    </div>
   );
 }
 

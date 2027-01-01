@@ -8,7 +8,9 @@ coverage/
 
 # Tauri（Rust）构建产物：只提交源码与配置，不提交编译缓存
 src-tauri/target/
-src-tauri/gen/
+# gen/schemas 由 Tauri 生成不入库；gen/android 是开工五 M17 生成的 Android 外壳骨架，需要入库
+src-tauri/gen/*
+!src-tauri/gen/android
 
 # Capacitor / Android 构建中间产物
 # 注意：android/ 原生工程目录需要提交到 Git（CI 只执行 cap sync，不执行 cap add）；

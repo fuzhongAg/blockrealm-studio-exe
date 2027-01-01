@@ -28,7 +28,11 @@ use blockrealm_core::task::{TaskCancelReason, TaskEvent};
 use serde::Serialize;
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_dialog::DialogExt;
+
+#[cfg(target_os = "android")]
+mod android_saf;
 
 /// 应用状态：核心对象以 Arc 共享（工作线程需要 'static 访问）。
 struct AppState {
@@ -74,28 +78,57 @@ async fn pick_dir(
     let purpose = DirPurpose::parse(&purpose).map_err(ApiFailure::from)?;
     let mode = DirMode::parse(&mode).map_err(ApiFailure::from)?;
     // 原生目录选择器放在阻塞线程里调用，避免阻塞主线程。
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog().file().set_title(&title).blocking_pick_folder()
-    })
-    .await
-    .map_err(|e| {
-        ApiFailure::from(ApiError::new(
-            ErrorCode::InvalidArgument,
-            format!("目录选择器异常：{e}"),
-        ))
-    })?;
-    let Some(file_path) = picked else {
-        return Err(ApiFailure::from(ApiError::new(
-            ErrorCode::InvalidArgument,
-            "未选择目录（已取消）",
-        )));
+    // 桌面端：保持 tauri-plugin-dialog 原路径（M18 要求桌面行为零变化）。
+    #[cfg(not(target_os = "android"))]
+    let path = {
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            app.dialog().file().set_title(&title).blocking_pick_folder()
+        })
+        .await
+        .map_err(|e| {
+            ApiFailure::from(ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("目录选择器异常：{e}"),
+            ))
+        })?;
+        let Some(file_path) = picked else {
+            return Err(ApiFailure::from(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "未选择目录（已取消）",
+            )));
+        };
+        file_path.into_path().map_err(|e| {
+            ApiFailure::from(ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("所选目录不可用：{e}"),
+            ))
+        })?
     };
-    let path = file_path.into_path().map_err(|e| {
-        ApiFailure::from(ApiError::new(
-            ErrorCode::InvalidArgument,
-            format!("所选目录不可用：{e}"),
-        ))
-    })?;
+    // Android：走 SAF 目录选择器（Kotlin 插件），返回可映射的本机路径。
+    #[cfg(target_os = "android")]
+    let path = {
+        let app_handle = app.clone();
+        let title_owned = title.clone();
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            android_saf::pick_directory_path(&app_handle, title_owned)
+        })
+        .await
+        .map_err(|e| {
+            ApiFailure::from(ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("目录选择器异常：{e}"),
+            ))
+        })?;
+        match picked? {
+            Some(p) => p,
+            None => {
+                return Err(ApiFailure::from(ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "未选择目录（已取消）",
+                )))
+            }
+        }
+    };
     let out = state
         .core
         .authorizer
@@ -119,7 +152,9 @@ async fn pick_file(
     let exts = FileAuthorizer::normalize_filters(purpose, filters.as_deref())
         .map_err(ApiFailure::from)?;
     let multiple = allow_multiple.unwrap_or(false);
-    let picked = tauri::async_runtime::spawn_blocking(move || {
+    // 桌面端：保持 tauri-plugin-dialog 原路径（M18 要求桌面行为零变化）。
+    #[cfg(not(target_os = "android"))]
+    let picked: Vec<std::path::PathBuf> = tauri::async_runtime::spawn_blocking(move || {
         let mut dialog = app.dialog().file().set_title(&title);
         if !exts.is_empty() {
             let cleaned: Vec<String> = exts
@@ -153,6 +188,23 @@ async fn pick_file(
             format!("文件选择器异常：{e}"),
         ))
     })?;
+    // Android：走 SAF 文件选择器，插件先把 content:// 复制到应用 cache 再返回真实路径。
+    #[cfg(target_os = "android")]
+    let picked: Vec<std::path::PathBuf> = {
+        let app_handle = app.clone();
+        let title_owned = title.clone();
+        let exts_owned = exts.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            android_saf::pick_file_paths(&app_handle, title_owned, multiple, exts_owned)
+        })
+        .await
+        .map_err(|e| {
+            ApiFailure::from(ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("文件选择器异常：{e}"),
+            ))
+        })??
+    };
     if picked.is_empty() {
         return Err(ApiFailure::from(ApiError::new(
             ErrorCode::InvalidArgument,
@@ -585,10 +637,13 @@ fn serialize_failure(e: serde_json::Error) -> ApiFailure {
     ))
 }
 
-/// 构建并运行桌面应用。
+/// 构建并运行应用（桌面端与 Android 外壳共用；mobile 入口点由 tauri::mobile_entry_point 导出）。
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(android_saf::init());
+    builder
         .setup(|app| {
             // 应用私有目录（1.3.14 第三层）：只允许内部代码访问。
             let dirs = AppDirs {
