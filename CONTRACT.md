@@ -315,6 +315,8 @@
 - **现有实例加载器校验存在冗余分支**：`modpack.rs` 中「versionId 非空且 loaderType 非 vanilla 且不一致」的判断在前一条检查后不可达，保留作防御，无行为影响。
 - Windows 实体机上的整合包安装/启动仍未实测（沿用 §13 缺口）；Android 端属开工五范围。
 
+§15.6 更正：§15.2 原文称「下载主机限定 cdn.modrinth.com / github.com / raw.githubusercontent.com / gitlab.com」，该表述有误且不符合实现。实际实现不设主机白名单，仅校验 http(s) 协议、拒绝内网与回环地址（downloader.rs::url_allowed）、并对每个文件强制 sha1+sha512 校验。真实样本 12 条 downloads 主机均为 cdn.modrinth.com，但不作为限制条件。
+
 ---
 
 ## 16 开工五 · Android 外壳（M17~M21）
